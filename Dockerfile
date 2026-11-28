@@ -7,7 +7,9 @@ FROM --platform=$BUILDPLATFORM alpine:3.22 AS xx-build
 # v1.9.0
 ENV XX_VERSION=a5592eab7a57895e8d385394ff12241bc65ecd50
 
-RUN apk add -U --no-cache git
+ARG APK_MIRROR=""
+RUN if [ -n "$APK_MIRROR" ]; then sed -Ei "s|https?://dl-cdn\.alpinelinux\.org|http://${APK_MIRROR}|g" /etc/apk/repositories; fi && \
+    apk add -U --no-cache git
 RUN git clone https://github.com/tonistiigi/xx && \
     cd xx && \
     git checkout ${XX_VERSION} && \
@@ -29,10 +31,12 @@ COPY --from=xx-build /out/ /usr/bin/
 FROM --platform=$BUILDPLATFORM node:lts-alpine AS ui
 WORKDIR /app
 
+ARG NPM_REGISTRY=""
 # Install node dependencies
 COPY ui/package.json ui/package-lock.json ./
 COPY ui/bin/ ./bin/
-RUN npm ci
+RUN if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi && \
+    npm ci
 
 # Build bundle
 COPY ui/ ./
@@ -47,8 +51,12 @@ FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build-alpine
 COPY --from=xx / /
 
 ARG TARGETPLATFORM
+ARG APK_MIRROR=""
+ARG GOPROXY=""
+ARG GOSUMDB=""
 
-RUN apk add --no-cache clang lld file git
+RUN if [ -n "$APK_MIRROR" ]; then sed -Ei "s|https?://dl-cdn\.alpinelinux\.org|http://${APK_MIRROR}|g" /etc/apk/repositories; fi && \
+    apk add --no-cache clang lld file git
 RUN xx-apk add --no-cache gcc musl-dev zlib-dev
 RUN xx-verify --setup
 
@@ -57,7 +65,7 @@ WORKDIR /workspace
 RUN --mount=type=bind,source=. \
     --mount=type=cache,target=/root/.cache \
     --mount=type=cache,target=/go/pkg/mod \
-    go mod download
+    GOPROXY="${GOPROXY:-$(go env GOPROXY)}" GOSUMDB="${GOSUMDB:-$(go env GOSUMDB)}" go mod download
 
 ARG GIT_SHA
 ARG GIT_TAG
@@ -158,7 +166,9 @@ COPY --from=build /out /
 # Real mesa pulls in LLVM + gallium (+218MB uncompressed), so ship stubs it never calls.
 FROM --platform=$BUILDPLATFORM alpine:3.22 AS mpv-stubs
 COPY --from=xx / /
-RUN apk add --no-cache clang lld binutils mesa-egl mesa-gbm
+ARG APK_MIRROR=""
+RUN if [ -n "$APK_MIRROR" ]; then sed -Ei "s|https?://dl-cdn\.alpinelinux\.org|http://${APK_MIRROR}|g" /etc/apk/repositories; fi && \
+    apk add --no-cache clang lld binutils mesa-egl mesa-gbm
 ARG TARGETPLATFORM
 RUN xx-apk add --no-cache musl-dev
 RUN <<EOT
@@ -187,7 +197,9 @@ LABEL org.opencontainers.image.source="https://github.com/navidrome/navidrome"
 # - libwebp + symlinks: enables native WebP encoding via purego/dlopen
 # The mesa/LLVM stack mpv pulls in for video output is dropped in this same layer,
 # otherwise the deleted bytes still ship in the image.
-RUN apk add -U --no-cache curl ffmpeg mpv sqlite libwebp libwebpdemux libwebpmux && \
+ARG APK_MIRROR=""
+RUN if [ -n "$APK_MIRROR" ]; then sed -Ei "s|https?://dl-cdn\.alpinelinux\.org|http://${APK_MIRROR}|g" /etc/apk/repositories; fi && \
+    apk add -U --no-cache curl ffmpeg mpv sqlite libwebp libwebpdemux libwebpmux && \
     for lib in libwebp libwebpdemux libwebpmux; do \
         target=$(ls /usr/lib/$lib.so.* 2>/dev/null | head -1) && \
         [ -n "$target" ] && ln -sf "$target" /usr/lib/$lib.so; \
