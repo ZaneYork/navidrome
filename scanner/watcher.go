@@ -143,6 +143,10 @@ func (w *watcher) Run(ctx context.Context) error {
 }
 
 func (w *watcher) Watch(ctx context.Context, lib *model.Library) error {
+	if lib != nil && lib.IsVirtual() {
+		log.Debug(ctx, "Skipping watcher for virtual library", "libraryID", lib.ID, "name", lib.Name)
+		return nil
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 

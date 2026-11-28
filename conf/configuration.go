@@ -71,6 +71,7 @@ type configOptions struct {
 	DefaultDownsamplingFormat       string
 	Search                          searchOptions  `json:",omitzero"`
 	Matcher                         matcherOptions `json:",omitzero"`
+	Virtual                         virtualOptions `json:",omitzero"`
 	RecentlyAddedByModTime          bool
 	PreferSortTags                  bool
 	EnableNaturalSorting            bool
@@ -303,6 +304,24 @@ type searchOptions struct {
 type matcherOptions struct {
 	PreferStarred  bool
 	FuzzyThreshold int
+}
+
+type virtualOptions struct {
+	Enabled               bool
+	ProviderURL           string
+	AuthToken             string
+	Platform              string
+	LibraryName           string
+	CacheDir              string
+	DefaultFormat         string
+	PromoteFormat         string
+	PathTemplate          string
+	DefaultTargetLibraryID int
+	SearchTimeout         time.Duration
+	StreamTimeout         time.Duration
+	RepeatSearchMinGap    time.Duration
+	RepeatSearchMaxWindow time.Duration
+	SearchResultLimit     int
 }
 
 // logFatal prints a fatal error message to stderr and exits.
@@ -1004,6 +1023,21 @@ func setViperDefaults() {
 	viper.SetDefault("search.hantwithhans", false)
 	viper.SetDefault("matcher.preferstarred", true)
 	viper.SetDefault("matcher.fuzzythreshold", 85)
+	viper.SetDefault("virtual.enabled", false)
+	viper.SetDefault("virtual.providerurl", "")
+	viper.SetDefault("virtual.authtoken", "")
+	viper.SetDefault("virtual.platform", "kuwo")
+	viper.SetDefault("virtual.libraryname", "Online Virtual")
+	viper.SetDefault("virtual.cachedir", "")
+	viper.SetDefault("virtual.defaultformat", "mp3")
+	viper.SetDefault("virtual.promoteformat", "flac")
+	viper.SetDefault("virtual.pathtemplate", "{{.AlbumArtist}}/{{.Album}}/{{.Title}}.{{.Ext}}")
+	viper.SetDefault("virtual.defaulttargetlibraryid", 1)
+	viper.SetDefault("virtual.searchtimeout", 5*time.Second)
+	viper.SetDefault("virtual.streamtimeout", 2*time.Minute)
+	viper.SetDefault("virtual.repeatsearchmingap", 1500*time.Millisecond)
+	viper.SetDefault("virtual.repeatsearchmaxwindow", 30*time.Second)
+	viper.SetDefault("virtual.searchresultlimit", 20)
 	viper.SetDefault("recentlyaddedbymodtime", false)
 	viper.SetDefault("prefersorttags", false)
 	viper.SetDefault("enablenaturalsorting", false)

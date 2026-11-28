@@ -11,10 +11,12 @@ import (
 	"os"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/core/agents"
 	"github.com/navidrome/navidrome/core/ffmpeg"
+	"github.com/navidrome/navidrome/core/virtual"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/persistence"
 )
@@ -459,6 +461,19 @@ func (r *resolver) resolveMediaFile(ctx context.Context, id string) (resolution,
 	res, ok := resolveEmbedded(ctx, lib, r.ffmpeg, mf.Path)
 	if res, ok = chain.try("embedded", res, ok); ok {
 		return res, nil
+	}
+	if conf.Server.Virtual.Enabled && conf.Server.Virtual.ProviderURL != "" {
+		if vm, vmErr := r.ds.VirtualMedia(ctx).Get(id); vmErr == nil && vm.CoverURL != "" {
+			vc := virtual.NewClient(
+				func() string { return conf.Server.Virtual.ProviderURL },
+				func() string { return conf.Server.Virtual.AuthToken },
+				func() time.Duration { return conf.Server.Virtual.SearchTimeout },
+				func() time.Duration { return conf.Server.Virtual.StreamTimeout },
+			)
+			if rd, fetchErr := vc.FetchCover(ctx, vm.Provider, vm.ExternalID, vm.CoverURL); fetchErr == nil && rd != nil {
+				return resolution{reader: rd, source: externalCandidate}, nil
+			}
+		}
 	}
 	return chain.exhausted(), nil
 }

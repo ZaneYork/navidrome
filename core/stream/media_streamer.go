@@ -26,13 +26,18 @@ type MediaStreamer interface {
 	NewStream(ctx context.Context, mf *model.MediaFile, req Request) (*Stream, error)
 }
 
+type VirtualMediaPreparer interface {
+	EnsureCached(ctx context.Context, mf *model.MediaFile) error
+}
+
 type TranscodingCache cache.FileCache
 
-func NewMediaStreamer(ds model.DataStore, t ffmpeg.FFmpeg, cache TranscodingCache) MediaStreamer {
+func NewMediaStreamer(ds model.DataStore, t ffmpeg.FFmpeg, cache TranscodingCache, virtual VirtualMediaPreparer) MediaStreamer {
 	return &mediaStreamer{
 		ds:         ds,
 		transcoder: t,
 		cache:      cache,
+		virtual:    virtual,
 		limiter:    NewTranscodeLimiter(conf.Server.Transcoding.MaxConcurrent, conf.Server.Transcoding.MaxConcurrentPerUser),
 	}
 }
@@ -41,6 +46,7 @@ type mediaStreamer struct {
 	ds         model.DataStore
 	transcoder ffmpeg.FFmpeg
 	cache      cache.FileCache
+	virtual    VirtualMediaPreparer
 	limiter    TranscodeLimiter
 }
 
@@ -80,6 +86,12 @@ func (ms *mediaStreamer) NewStream(ctx context.Context, mf *model.MediaFile, req
 		format = "raw"
 		bitRate = 0
 	}
+	if ms.virtual != nil {
+		if err := ms.virtual.EnsureCached(ctx, mf); err != nil {
+			return nil, err
+		}
+	}
+
 	s := &Stream{ctx: ctx, mf: mf, format: format, bitRate: bitRate}
 	filePath := mf.AbsolutePath()
 

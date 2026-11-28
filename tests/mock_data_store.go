@@ -30,6 +30,7 @@ type MockDataStore struct {
 	MockedPlugin         model.PluginRepository
 	MockedArtwork        model.ArtworkRepository
 	MockedArtworkQueue   model.ArtworkQueueRepository
+	MockedVirtualMedia   model.VirtualMediaRepository
 	scrobbleBufferMu     sync.Mutex
 	repoMu               sync.Mutex
 
@@ -319,6 +320,19 @@ func (db *MockDataStore) ArtworkQueue(ctx context.Context) model.ArtworkQueueRep
 	}
 	db.MockedArtworkQueue = q
 	return db.MockedArtworkQueue
+}
+
+func (db *MockDataStore) VirtualMedia(ctx context.Context) model.VirtualMediaRepository {
+	db.repoMu.Lock()
+	defer db.repoMu.Unlock()
+	if db.MockedVirtualMedia != nil {
+		return db.MockedVirtualMedia
+	}
+	if db.RealDS != nil {
+		return db.RealDS.VirtualMedia(ctx)
+	}
+	db.MockedVirtualMedia = struct{ model.VirtualMediaRepository }{}
+	return db.MockedVirtualMedia
 }
 
 func (db *MockDataStore) WithTx(block func(tx model.DataStore) error, label ...string) error {

@@ -17,6 +17,8 @@ import (
 	"github.com/navidrome/navidrome/core/playlists"
 	"github.com/navidrome/navidrome/core/scrobbler"
 	"github.com/navidrome/navidrome/core/sonic"
+	"github.com/navidrome/navidrome/core/stream"
+	"github.com/navidrome/navidrome/core/virtual"
 	"github.com/navidrome/navidrome/db"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/persistence"
@@ -59,6 +61,7 @@ var allProviders = wire.NewSet(
 	wire.Bind(new(plugins.PluginMetricsRecorder), new(metrics.Metrics)),
 	wire.Bind(new(core.Watcher), new(scanner.Watcher)),
 	wire.Bind(new(playlists.ImageUploadService), new(artwork.Uploader)),
+	wire.Bind(new(stream.VirtualMediaPreparer), new(virtual.Preparer)),
 )
 
 func CreateDataStore() model.DataStore {

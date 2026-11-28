@@ -87,12 +87,15 @@ func (s *scannerImpl) scanFolders(ctx context.Context, fullScan bool, targets []
 		state.changesDetected.Store(true)
 	}
 
-	// Get libraries and optionally filter by targets
+	// Get libraries and optionally filter out virtual libraries and apply targets
 	allLibs, err := s.ds.Library(ctx).GetAll()
 	if err != nil {
 		state.sendWarning(fmt.Sprintf("getting libraries: %s", err))
 		return
 	}
+	allLibs = slice.Filter(allLibs, func(lib model.Library) bool {
+		return !lib.IsVirtual()
+	})
 	state.totalLibraryCount = len(allLibs)
 
 	if len(targets) > 0 {

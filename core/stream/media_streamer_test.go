@@ -41,7 +41,7 @@ var _ = Describe("MediaStreamer", func() {
 		})
 		testCache := stream.NewTranscodingCache()
 		Eventually(func() bool { return testCache.Available(context.TODO()) }, 10*time.Second).Should(BeTrue())
-		streamer = stream.NewMediaStreamer(ds, ffmpeg, testCache)
+		streamer = stream.NewMediaStreamer(ds, ffmpeg, testCache, nil)
 	})
 	AfterEach(func() {
 		_ = os.RemoveAll(conf.Server.CacheFolder.String())
@@ -83,7 +83,7 @@ var _ = Describe("MediaStreamer", func() {
 			conf.Server.Transcoding.MaxConcurrentPerUser = 0
 			tightCache := stream.NewTranscodingCache()
 			Eventually(func() bool { return tightCache.Available(context.TODO()) }, 10*time.Second).Should(BeTrue())
-			tightStreamer := stream.NewMediaStreamer(ds, blockingFFmpeg, tightCache)
+			tightStreamer := stream.NewMediaStreamer(ds, blockingFFmpeg, tightCache, nil)
 
 			userCtx := request.WithUsername(ctx, "alice")
 			s1, err := tightStreamer.NewStream(userCtx, mf, stream.Request{Format: "mp3", BitRate: 64})
@@ -100,7 +100,7 @@ var _ = Describe("MediaStreamer", func() {
 			conf.Server.Transcoding.MaxConcurrentPerUser = 0
 			tightCache := stream.NewTranscodingCache()
 			Eventually(func() bool { return tightCache.Available(context.TODO()) }, 10*time.Second).Should(BeTrue())
-			tightStreamer := stream.NewMediaStreamer(ds, ffmpeg, tightCache)
+			tightStreamer := stream.NewMediaStreamer(ds, ffmpeg, tightCache, nil)
 
 			userCtx := request.WithUsername(ctx, "alice")
 			s1, err := tightStreamer.NewStream(userCtx, mf, stream.Request{Format: "mp3", BitRate: 64})
@@ -120,7 +120,7 @@ var _ = Describe("MediaStreamer", func() {
 			conf.Server.Transcoding.MaxConcurrentPerUser = 0
 			tightCache := stream.NewTranscodingCache()
 			Eventually(func() bool { return tightCache.Available(context.TODO()) }, 10*time.Second).Should(BeTrue())
-			tightStreamer := stream.NewMediaStreamer(ds, ffmpeg, tightCache)
+			tightStreamer := stream.NewMediaStreamer(ds, ffmpeg, tightCache, nil)
 
 			userCtx := request.WithUsername(ctx, "alice")
 			// First, saturate the single transcode slot.

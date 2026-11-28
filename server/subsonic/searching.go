@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -88,6 +89,22 @@ func (api *Router) searchAll(ctx context.Context, sp *searchParams, musicFolderI
 			len(mediaFiles), len(albums), len(artists)), "query", sp.query, "elapsedTime", time.Since(start))
 	} else {
 		log.Warn(ctx, "Search was interrupted", "query", sp.query, "elapsedTime", time.Since(start), err)
+	}
+
+	if api.virtual != nil && api.virtual.Enabled() && sp.songCount > 0 {
+		allowVirtual := len(musicFolderIds) == 0
+		if !allowVirtual {
+			if vlibID, ok := api.virtual.VirtualLibraryID(ctx); ok {
+				allowVirtual = slices.Contains(musicFolderIds, vlibID)
+			} else {
+				allowVirtual = false
+			}
+		}
+		if allowVirtual {
+			if merged, _, vErr := api.virtual.SearchIfNeeded(ctx, sp.query, sp.songOffset, mediaFiles, sp.songCount); vErr == nil {
+				mediaFiles = merged
+			}
+		}
 	}
 	return mediaFiles, albums, artists
 }

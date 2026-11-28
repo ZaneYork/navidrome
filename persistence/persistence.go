@@ -106,6 +106,10 @@ func (s *SQLStore) ArtworkQueue(ctx context.Context) model.ArtworkQueueRepositor
 	return NewArtworkQueueRepository(ctx, s.getDBXBuilder())
 }
 
+func (s *SQLStore) VirtualMedia(ctx context.Context) model.VirtualMediaRepository {
+	return NewVirtualMediaRepository(ctx, s.getDBXBuilder())
+}
+
 func (s *SQLStore) Resource(ctx context.Context, m any) model.ResourceRepository {
 	switch m.(type) {
 	case model.User:

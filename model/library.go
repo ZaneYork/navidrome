@@ -1,6 +1,7 @@
 package model
 
 import (
+	"strings"
 	"time"
 
 	"github.com/navidrome/navidrome/utils/slice"
@@ -28,9 +29,14 @@ type Library struct {
 }
 
 const (
-	DefaultLibraryID   = 1
-	DefaultLibraryName = "Music Library"
+	DefaultLibraryID     = 1
+	DefaultLibraryName   = "Music Library"
+	VirtualLibraryScheme = "virtual://"
 )
+
+func (l Library) IsVirtual() bool {
+	return strings.HasPrefix(l.RemotePath, VirtualLibraryScheme)
+}
 
 type Libraries []Library
 
