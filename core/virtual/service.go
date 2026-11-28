@@ -32,7 +32,7 @@ type Service interface {
 	Enabled() bool
 	EnsureLibrary(ctx context.Context) (*model.Library, error)
 	VirtualLibraryID(ctx context.Context) (int, bool)
-	SearchIfNeeded(ctx context.Context, query string, offset int, localSongs model.MediaFiles, limit int) (model.MediaFiles, bool, error)
+	SearchIfNeeded(ctx context.Context, query string, offset int, localSongs model.MediaFiles, limit int, force bool) (model.MediaFiles, bool, error)
 	FetchCover(ctx context.Context, mediaFileID string) (io.ReadCloser, error)
 
 	// M4 Maintenance & Promotion
@@ -153,8 +153,12 @@ func (s *service) EnsureLibrary(ctx context.Context) (*model.Library, error) {
 	return &lib, nil
 }
 
-func (s *service) SearchIfNeeded(ctx context.Context, query string, offset int, localSongs model.MediaFiles, limit int) (model.MediaFiles, bool, error) {
-	if !s.Enabled() {
+func (s *service) SearchIfNeeded(ctx context.Context, query string, offset int, localSongs model.MediaFiles, limit int, force bool) (model.MediaFiles, bool, error) {
+	if !s.Enabled() || offset > 0 {
+		return localSongs, false, nil
+	}
+	cleanQuery := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(query), "*"))
+	if cleanQuery == "" || cleanQuery == `""` {
 		return localSongs, false, nil
 	}
 	userID := "anonymous"
@@ -162,7 +166,14 @@ func (s *service) SearchIfNeeded(ctx context.Context, query string, offset int, 
 		userID = user.ID
 	}
 
-	activate, forced := s.trigger.ShouldActivate(userID, query, offset, len(localSongs))
+	var activate, forced bool
+	if force {
+		activate = true
+		forced = true
+		s.trigger.ClearQueryState(userID, cleanQuery)
+	} else {
+		activate, forced = s.trigger.ShouldActivate(userID, cleanQuery, offset, len(localSongs))
+	}
 	if !activate {
 		return localSongs, false, nil
 	}
@@ -172,13 +183,13 @@ func (s *service) SearchIfNeeded(ctx context.Context, query string, offset int, 
 		maxResults = limit
 	}
 
-	tracks, err := s.client.Search(ctx, query, conf.Server.Virtual.Platform, 1, maxResults)
+	tracks, err := s.client.Search(ctx, cleanQuery, conf.Server.Virtual.Platform, 1, maxResults)
 	if err != nil {
-		log.Warn(ctx, "Virtual provider search failed, falling back to local results", "query", query, err)
+		log.Warn(ctx, "Virtual provider search failed, falling back to local results", "query", cleanQuery, err)
 		return localSongs, false, nil
 	}
 	if len(tracks) == 0 {
-		s.trigger.RecordEmptyResult(userID, query)
+		s.trigger.RecordEmptyResult(userID, cleanQuery)
 		return localSongs, false, nil
 	}
 
@@ -188,9 +199,9 @@ func (s *service) SearchIfNeeded(ctx context.Context, query string, offset int, 
 		return localSongs, false, nil
 	}
 
-	materialized, err := s.materializeTracks(ctx, lib, tracks, query)
+	materialized, err := s.materializeTracks(ctx, lib, tracks, cleanQuery)
 	if err != nil {
-		log.Warn(ctx, "Failed to materialize virtual tracks", "query", query, err)
+		log.Warn(ctx, "Failed to materialize virtual tracks", "query", cleanQuery, err)
 		return localSongs, false, nil
 	}
 

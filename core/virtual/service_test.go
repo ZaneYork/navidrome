@@ -146,15 +146,14 @@ var _ = Describe("Service", func() {
 
 		// 1. Local has results -> first search should NOT hit virtual provider.
 		localSongs := model.MediaFiles{{ID: "local-1", Title: "本地曲"}}
-		res, activated, err := svc.SearchIfNeeded(ctx, "周传雄", 0, localSongs, 20)
+		res, activated, err := svc.SearchIfNeeded(ctx, "周传雄", 0, localSongs, 20, false)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(activated).To(BeFalse())
 		Expect(res).To(HaveLen(1))
 		Expect(fake.searchCalls.Load()).To(Equal(int32(0)))
 
-		// 2. Consecutive repeat search with same keyword -> force-activates and puts virtual tracks first.
-		now = now.Add(2 * time.Second)
-		res, activated, err = svc.SearchIfNeeded(ctx, "周传雄", 0, localSongs, 20)
+		// 2. Explicit force bypasses local results > 0 and puts virtual tracks first.
+		res, activated, err = svc.SearchIfNeeded(ctx, "周传雄", 0, localSongs, 20, true)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(activated).To(BeTrue())
 		Expect(res).To(HaveLen(2))
@@ -162,12 +161,28 @@ var _ = Describe("Service", func() {
 		Expect(res[1].ID).To(Equal("local-1"))
 		Expect(fake.searchCalls.Load()).To(Equal(int32(1)))
 
-		// 3. Empty local results -> auto-activates without waiting for repeat search.
-		res, activated, err = svc.SearchIfNeeded(ctx, "青花", 0, nil, 20)
+		// 2b. Pagination (offset > 0) never triggers remote even when force=true.
+		res, activated, err = svc.SearchIfNeeded(ctx, "周传雄", 20, localSongs, 20, true)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(activated).To(BeFalse())
+		Expect(res).To(HaveLen(1))
+		Expect(fake.searchCalls.Load()).To(Equal(int32(1)))
+
+		// 3. Consecutive repeat search with same keyword -> force-activates and puts virtual tracks first.
+		Expect(svc.SearchIfNeeded(ctx, "陈奕迅", 0, localSongs, 20, false)).Error().ToNot(HaveOccurred())
+		now = now.Add(2 * time.Second)
+		res, activated, err = svc.SearchIfNeeded(ctx, "陈奕迅", 0, localSongs, 20, false)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(activated).To(BeTrue())
+		Expect(res).To(HaveLen(2))
+		Expect(fake.searchCalls.Load()).To(Equal(int32(2)))
+
+		// 4. Empty local results -> auto-activates without waiting for repeat search.
+		res, activated, err = svc.SearchIfNeeded(ctx, "青花", 0, nil, 20, false)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(activated).To(BeTrue())
 		Expect(res).To(HaveLen(1))
-		Expect(fake.searchCalls.Load()).To(Equal(int32(2)))
+		Expect(fake.searchCalls.Load()).To(Equal(int32(3)))
 
 		// 4. Virtual track can be added to a native playlist cleanly.
 		vmTrack := res[0]

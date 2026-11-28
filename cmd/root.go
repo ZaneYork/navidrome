@@ -13,6 +13,7 @@ import (
 	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/consts"
 	"github.com/navidrome/navidrome/core/artwork"
+	"github.com/navidrome/navidrome/core/virtual"
 	"github.com/navidrome/navidrome/db"
 	"github.com/navidrome/navidrome/log"
 	"github.com/navidrome/navidrome/model"
@@ -80,6 +81,12 @@ func postRun() {
 // it will cancel the context and exit gracefully.
 func runNavidrome(ctx context.Context) {
 	defer db.Init(ctx)()
+
+	if conf.Server.Virtual.Enabled && strings.TrimSpace(conf.Server.Virtual.ProviderURL) != "" {
+		if _, err := virtual.New(CreateDataStore(), nil, nil).EnsureLibrary(ctx); err != nil {
+			log.Warn(ctx, "Failed to initialize virtual library on startup", err)
+		}
+	}
 
 	g, ctx := errgroup.WithContext(ctx)
 	g.Go(startServer(ctx))

@@ -12,6 +12,7 @@ import (
 	. "github.com/Masterminds/squirrel"
 	"github.com/deluan/sanitize"
 	"github.com/navidrome/navidrome/core/publicurl"
+	virtualsvc "github.com/navidrome/navidrome/core/virtual"
 	"github.com/navidrome/navidrome/log"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/server/subsonic/responses"
@@ -65,7 +66,16 @@ func callSearch[T any](ctx context.Context, s searchFunc[T], q string, options m
 
 func (api *Router) searchAll(ctx context.Context, sp *searchParams, musicFolderIds []int) (mediaFiles model.MediaFiles, albums model.Albums, artists model.Artists) {
 	start := time.Now()
-	q := sanitize.Accents(strings.ToLower(strings.TrimSuffix(sp.query, "*")))
+	virtualEnabled := api.virtual != nil && api.virtual.Enabled()
+	localQueryRaw := strings.TrimSuffix(sp.query, "*")
+	var parsed virtualsvc.ParsedSearchQuery
+	if virtualEnabled {
+		parsed = virtualsvc.ParseSearchQuery(sp.query)
+		if parsed.ExplicitForce && parsed.Query != "" {
+			localQueryRaw = parsed.Query
+		}
+	}
+	q := sanitize.Accents(strings.ToLower(localQueryRaw))
 
 	// Build options with offset/size/filters packed in
 	songOpts := model.QueryOptions{Max: sp.songCount, Offset: sp.songOffset}
@@ -91,17 +101,22 @@ func (api *Router) searchAll(ctx context.Context, sp *searchParams, musicFolderI
 		log.Warn(ctx, "Search was interrupted", "query", sp.query, "elapsedTime", time.Since(start), err)
 	}
 
-	if api.virtual != nil && api.virtual.Enabled() && sp.songCount > 0 {
-		allowVirtual := len(musicFolderIds) == 0
-		if !allowVirtual {
-			if vlibID, ok := api.virtual.VirtualLibraryID(ctx); ok {
-				allowVirtual = slices.Contains(musicFolderIds, vlibID)
-			} else {
-				allowVirtual = false
-			}
-		}
+	if virtualEnabled && sp.songCount > 0 {
+		vlibID, hasVlib := api.virtual.VirtualLibraryID(ctx)
+		allowVirtual := len(musicFolderIds) == 0 || (hasVlib && slices.Contains(musicFolderIds, vlibID))
+		virtualOnly := hasVlib && len(musicFolderIds) == 1 && musicFolderIds[0] == vlibID
 		if allowVirtual {
-			if merged, _, vErr := api.virtual.SearchIfNeeded(ctx, sp.query, sp.songOffset, mediaFiles, sp.songCount); vErr == nil {
+			force := parsed.ExplicitForce || virtualOnly
+			vQuery := parsed.Query
+			if !force && parsed.SoftTrailingBang && len(mediaFiles) == 0 && sp.songOffset == 0 && parsed.Query != "" {
+				force = true
+				vQuery = parsed.Query
+				strippedQ := sanitize.Accents(strings.ToLower(parsed.Query))
+				if localMatches, lErr := api.ds.MediaFile(ctx).Search(strippedQ, songOpts); lErr == nil {
+					mediaFiles = localMatches
+				}
+			}
+			if merged, _, vErr := api.virtual.SearchIfNeeded(ctx, vQuery, sp.songOffset, mediaFiles, sp.songCount, force); vErr == nil {
 				mediaFiles = merged
 			}
 		}

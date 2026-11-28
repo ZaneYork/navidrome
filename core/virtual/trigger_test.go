@@ -106,3 +106,65 @@ var _ = Describe("SearchTrigger", func() {
 		Expect(forced).To(BeTrue())
 	})
 })
+
+var _ = Describe("ParseSearchQuery", func() {
+	It("parses explicit triggers, soft trailing bang, and symbol-only inputs safely", func() {
+		Expect(ParseSearchQuery("")).To(Equal(ParsedSearchQuery{}))
+		Expect(ParseSearchQuery(`""`)).To(Equal(ParsedSearchQuery{}))
+		Expect(ParseSearchQuery("   ")).To(Equal(ParsedSearchQuery{}))
+		Expect(ParseSearchQuery("*")).To(Equal(ParsedSearchQuery{}))
+
+		Expect(ParseSearchQuery("晴天")).To(Equal(ParsedSearchQuery{
+			Raw:   "晴天",
+			Query: "晴天",
+		}))
+
+		Expect(ParseSearchQuery("晴天！")).To(Equal(ParsedSearchQuery{
+			Raw:           "晴天！",
+			Query:         "晴天",
+			ExplicitForce: true,
+		}))
+
+		Expect(ParseSearchQuery("晴天！*")).To(Equal(ParsedSearchQuery{
+			Raw:           "晴天！",
+			Query:         "晴天",
+			ExplicitForce: true,
+		}))
+
+		Expect(ParseSearchQuery("晴天!!")).To(Equal(ParsedSearchQuery{
+			Raw:           "晴天!!",
+			Query:         "晴天",
+			ExplicitForce: true,
+		}))
+
+		Expect(ParseSearchQuery("@晴天")).To(Equal(ParsedSearchQuery{
+			Raw:           "@晴天",
+			Query:         "晴天",
+			ExplicitForce: true,
+		}))
+
+		Expect(ParseSearchQuery("＠晴天")).To(Equal(ParsedSearchQuery{
+			Raw:           "＠晴天",
+			Query:         "晴天",
+			ExplicitForce: true,
+		}))
+
+		Expect(ParseSearchQuery("@晴天！")).To(Equal(ParsedSearchQuery{
+			Raw:           "@晴天！",
+			Query:         "晴天",
+			ExplicitForce: true,
+		}))
+
+		Expect(ParseSearchQuery("Yeah!")).To(Equal(ParsedSearchQuery{
+			Raw:              "Yeah!",
+			Query:            "Yeah",
+			SoftTrailingBang: true,
+		}))
+
+		for _, symOnly := range []string{"@", "＠", "！", "!!", "!"} {
+			Expect(ParseSearchQuery(symOnly)).To(Equal(ParsedSearchQuery{
+				Raw: symOnly,
+			}), symOnly)
+		}
+	})
+})

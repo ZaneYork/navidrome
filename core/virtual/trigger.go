@@ -109,6 +109,94 @@ func (t *SearchTrigger) RecordEmptyResult(userID, query string) {
 	t.emptyCache[triggerKey{userID: userID, query: norm}] = t.nowFn()
 }
 
+// ClearQueryState clears per-user repeat-window and negative cache entries for a query
+// when an explicit force search overrides normal suppression.
+func (t *SearchTrigger) ClearQueryState(userID, query string) {
+	norm := normalizeTriggerQuery(query)
+	if norm == "" || norm == `""` {
+		return
+	}
+	key := triggerKey{userID: userID, query: norm}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.lastSearches, key)
+	delete(t.emptyCache, key)
+}
+
+// ParsedSearchQuery describes how a user-entered search string maps to virtual search activation.
+type ParsedSearchQuery struct {
+	Raw              string
+	Query            string
+	ExplicitForce    bool
+	SoftTrailingBang bool
+}
+
+// ParseSearchQuery parses explicit trigger tokens from a raw search query:
+//   - Prefix '@' / '＠', suffix '！', or suffix '!!' => ExplicitForce = true
+//   - Single trailing ASCII '!' => SoftTrailingBang = true (forces only if Raw has 0 local hits)
+func ParseSearchQuery(raw string) ParsedSearchQuery {
+	s := strings.TrimSpace(raw)
+	if s == "" || s == `""` {
+		return ParsedSearchQuery{}
+	}
+	s = strings.TrimSpace(strings.TrimSuffix(s, "*"))
+	if s == "" || s == `""` {
+		return ParsedSearchQuery{}
+	}
+	rawBase := s
+
+	explicit := false
+	for {
+		switch {
+		case strings.HasPrefix(s, "@"):
+			s = strings.TrimSpace(strings.TrimPrefix(s, "@"))
+			explicit = true
+		case strings.HasPrefix(s, "＠"):
+			s = strings.TrimSpace(strings.TrimPrefix(s, "＠"))
+			explicit = true
+		default:
+			goto checkedPrefix
+		}
+	}
+checkedPrefix:
+
+	if strings.HasSuffix(s, "！") {
+		s = strings.TrimSpace(strings.TrimRight(s, "！!"))
+		explicit = true
+	} else if strings.HasSuffix(s, "!!") {
+		s = strings.TrimSpace(strings.TrimRight(s, "!"))
+		explicit = true
+	}
+
+	if explicit {
+		if s == "" {
+			return ParsedSearchQuery{Raw: rawBase}
+		}
+		return ParsedSearchQuery{
+			Raw:           rawBase,
+			Query:         s,
+			ExplicitForce: true,
+		}
+	}
+
+	if strings.HasSuffix(s, "!") {
+		cleaned := strings.TrimSpace(strings.TrimSuffix(s, "!"))
+		if cleaned == "" {
+			return ParsedSearchQuery{Raw: rawBase}
+		}
+		return ParsedSearchQuery{
+			Raw:              rawBase,
+			Query:            cleaned,
+			SoftTrailingBang: true,
+		}
+	}
+
+	return ParsedSearchQuery{
+		Raw:   rawBase,
+		Query: rawBase,
+	}
+}
+
 func (t *SearchTrigger) pruneLocked(now time.Time, maxWindow time.Duration) {
 	if len(t.lastSearches) <= 1024 && len(t.emptyCache) <= 1024 {
 		return

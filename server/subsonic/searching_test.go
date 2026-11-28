@@ -1,10 +1,13 @@
 package subsonic
 
 import (
+	"context"
+	"io"
 	"net/http"
 
 	"github.com/Masterminds/squirrel"
 	"github.com/navidrome/navidrome/core/auth"
+	virtualsvc "github.com/navidrome/navidrome/core/virtual"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/model/request"
 	"github.com/navidrome/navidrome/tests"
@@ -239,4 +242,105 @@ var _ = Describe("Search", func() {
 			Expect(resp.SearchResult2.Artist[0].ArtistImageUrl).ToNot(BeEmpty())
 		})
 	})
+
+	Describe("virtual search triggers", func() {
+		var stub *stubSubsonicVirtualService
+
+		BeforeEach(func() {
+			stub = &stubSubsonicVirtualService{
+				enabled: true,
+				vlibID:  2,
+				result:  model.MediaFiles{{ID: "vm-1", Title: "晴天 (Online)", LibraryID: 2}},
+			}
+			router = New(ds, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, stub)
+		})
+
+		It("forces virtual search for explicit suffix '！', prefix '@', and virtual-only musicFolderId", func() {
+			mockMediaFileRepo.SetData(model.MediaFiles{{ID: "local-1", Title: "晴天", LibraryID: 1}})
+			libs := []model.Library{{ID: 1, Name: "Music"}, {ID: 2, Name: "Online Virtual"}}
+
+			runSearch3 := func(params ...string) {
+				stub.called = false
+				stub.lastQuery = ""
+				stub.lastForce = false
+				r := newGetRequest(params...)
+				ctx := request.WithUser(r.Context(), model.User{ID: "u1", Libraries: libs})
+				resp, err := router.Search3(r.WithContext(ctx))
+				Expect(err).ToNot(HaveOccurred())
+				Expect(resp.SearchResult3).ToNot(BeNil())
+			}
+
+			// Explicit '！' strips trigger and forces virtual search
+			runSearch3("query=晴天！*")
+			Expect(stub.called).To(BeTrue())
+			Expect(stub.lastQuery).To(Equal("晴天"))
+			Expect(stub.lastForce).To(BeTrue())
+
+			// Explicit '@' strips trigger and forces virtual search
+			runSearch3("query=@晴天")
+			Expect(stub.called).To(BeTrue())
+			Expect(stub.lastQuery).To(Equal("晴天"))
+			Expect(stub.lastForce).To(BeTrue())
+
+			// Virtual-only musicFolderId=2 forces virtual search even with plain keyword
+			runSearch3("query=晴天", "musicFolderId=2")
+			Expect(stub.called).To(BeTrue())
+			Expect(stub.lastQuery).To(Equal("晴天"))
+			Expect(stub.lastForce).To(BeTrue())
+
+			// Regular-only musicFolderId=1 never invokes virtual service
+			runSearch3("query=晴天！", "musicFolderId=1")
+			Expect(stub.called).To(BeFalse())
+		})
+	})
 })
+
+type stubSubsonicVirtualService struct {
+	enabled   bool
+	vlibID    int
+	result    model.MediaFiles
+	called    bool
+	lastQuery string
+	lastForce bool
+}
+
+func (s *stubSubsonicVirtualService) Enabled() bool { return s.enabled }
+func (s *stubSubsonicVirtualService) EnsureLibrary(context.Context) (*model.Library, error) {
+	return &model.Library{ID: s.vlibID, Name: "Online Virtual"}, nil
+}
+func (s *stubSubsonicVirtualService) VirtualLibraryID(context.Context) (int, bool) {
+	return s.vlibID, s.vlibID > 0
+}
+func (s *stubSubsonicVirtualService) SearchIfNeeded(_ context.Context, query string, _ int, local model.MediaFiles, _ int, force bool) (model.MediaFiles, bool, error) {
+	s.called = true
+	s.lastQuery = query
+	s.lastForce = force
+	if force || len(local) == 0 {
+		out := append(model.MediaFiles{}, s.result...)
+		out = append(out, local...)
+		return out, true, nil
+	}
+	return local, false, nil
+}
+func (s *stubSubsonicVirtualService) EnsureCached(context.Context, *model.MediaFile) error {
+	return nil
+}
+func (s *stubSubsonicVirtualService) FetchCover(context.Context, string) (io.ReadCloser, error) {
+	return nil, model.ErrNotFound
+}
+func (s *stubSubsonicVirtualService) Stats(context.Context) (*model.VirtualStats, error) {
+	return &model.VirtualStats{}, nil
+}
+func (s *stubSubsonicVirtualService) CleanCache(context.Context, string, int) (*virtualsvc.CleanResult, error) {
+	return &virtualsvc.CleanResult{}, nil
+}
+func (s *stubSubsonicVirtualService) CleanUnusedTracks(context.Context) (*virtualsvc.CleanResult, error) {
+	return &virtualsvc.CleanResult{}, nil
+}
+func (s *stubSubsonicVirtualService) ListPromotionCandidates(context.Context, int, int) (model.VirtualMediaCandidates, error) {
+	return nil, nil
+}
+func (s *stubSubsonicVirtualService) DismissPromotion(context.Context, string) error { return nil }
+func (s *stubSubsonicVirtualService) ApprovePromotions(context.Context, virtualsvc.PromoteRequest) ([]virtualsvc.PromoteResult, error) {
+	return nil, nil
+}

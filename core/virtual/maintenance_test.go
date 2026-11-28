@@ -81,7 +81,7 @@ var _ = Describe("Maintenance and Promotion", func() {
 		}
 		svc := NewWithClient(ds, tests.NewMockScanner(), nil, fake).(*service)
 
-		songs, _, err := svc.SearchIfNeeded(ctx, "test", 0, nil, 20)
+		songs, _, err := svc.SearchIfNeeded(ctx, "test", 0, nil, 20, false)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(songs).To(HaveLen(2))
 
@@ -129,7 +129,7 @@ var _ = Describe("Maintenance and Promotion", func() {
 		scanner := &stubPromotionScanner{ds: ds}
 		svc := NewWithClient(ds, scanner, nil, fake).(*service)
 
-		songs, _, err := svc.SearchIfNeeded(ctx, "青花", 0, nil, 20)
+		songs, _, err := svc.SearchIfNeeded(ctx, "青花", 0, nil, 20, false)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(songs).To(HaveLen(1))
 		oldMF := songs[0]

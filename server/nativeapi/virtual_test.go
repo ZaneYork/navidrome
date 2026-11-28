@@ -21,15 +21,18 @@ import (
 )
 
 type mockVirtualService struct {
-	enabled      bool
-	stats        *model.VirtualStats
-	cleanRes     *virtualsvc.CleanResult
-	candidates   model.VirtualMediaCandidates
-	promoteRes   []virtualsvc.PromoteResult
-	searchRes    model.MediaFiles
-	searchCalled bool
-	lastClean    string
-	lastDismiss  string
+	enabled         bool
+	stats           *model.VirtualStats
+	cleanRes        *virtualsvc.CleanResult
+	candidates      model.VirtualMediaCandidates
+	promoteRes      []virtualsvc.PromoteResult
+	searchRes       model.MediaFiles
+	searchCalled    bool
+	lastSearchQuery string
+	lastSearchForce bool
+	lastLocalCount  int
+	lastClean       string
+	lastDismiss     string
 }
 
 func (m *mockVirtualService) Enabled() bool { return m.enabled }
@@ -37,10 +40,15 @@ func (m *mockVirtualService) EnsureLibrary(context.Context) (*model.Library, err
 	return &model.Library{ID: 2, Name: "Online Virtual"}, nil
 }
 func (m *mockVirtualService) VirtualLibraryID(context.Context) (int, bool) { return 2, true }
-func (m *mockVirtualService) SearchIfNeeded(_ context.Context, _ string, _ int, local model.MediaFiles, _ int) (model.MediaFiles, bool, error) {
+func (m *mockVirtualService) SearchIfNeeded(_ context.Context, query string, _ int, local model.MediaFiles, _ int, force bool) (model.MediaFiles, bool, error) {
 	m.searchCalled = true
-	if len(m.searchRes) > 0 {
-		return m.searchRes, true, nil
+	m.lastSearchQuery = query
+	m.lastSearchForce = force
+	m.lastLocalCount = len(local)
+	if (force || len(local) == 0) && len(m.searchRes) > 0 {
+		out := append(model.MediaFiles{}, m.searchRes...)
+		out = append(out, local...)
+		return out, true, nil
 	}
 	return local, false, nil
 }
@@ -181,5 +189,57 @@ var _ = Describe("Virtual Endpoints", func() {
 		req.Header.Set(consts.UIAuthorizationHeader, "Bearer "+userToken)
 		router.ServeHTTP(w, req)
 		Expect(w.Code).To(Equal(http.StatusForbidden))
+	})
+
+	It("handles explicit triggers, soft trailing bang, and library filters on /song search", func() {
+		mockSvc.searchRes = model.MediaFiles{{ID: "vm-99", Title: "晴天 (Online)", LibraryID: 2}}
+		mfRepo.SetData(model.MediaFiles{
+			{ID: "local-1", Title: "晴天", LibraryID: 1},
+			{ID: "yeah-1", Title: "Yeah!", LibraryID: 1},
+		})
+		doSongReq := func(target string) *httptest.ResponseRecorder {
+			mockSvc.searchCalled = false
+			mockSvc.lastSearchQuery = ""
+			mockSvc.lastSearchForce = false
+			mockSvc.lastLocalCount = 0
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, target, nil)
+			req.Header.Set(consts.UIAuthorizationHeader, "Bearer "+adminToken)
+			router.ServeHTTP(w, req)
+			return w
+		}
+
+		// Explicit suffix '！' strips trigger and forces virtual search + updates X-Total-Count.
+		w := doSongReq("/song?title=%E6%99%B4%E5%A4%A9%EF%BC%81")
+		Expect(w.Code).To(Equal(http.StatusOK))
+		Expect(mockSvc.searchCalled).To(BeTrue())
+		Expect(mockSvc.lastSearchQuery).To(Equal("晴天"))
+		Expect(mockSvc.lastSearchForce).To(BeTrue())
+		Expect(w.Header().Get("X-Total-Count")).To(Equal("3"))
+
+		// Explicit prefix '@' strips trigger and forces virtual search.
+		w = doSongReq("/song?title=%40%E6%99%B4%E5%A4%A9")
+		Expect(w.Code).To(Equal(http.StatusOK))
+		Expect(mockSvc.searchCalled).To(BeTrue())
+		Expect(mockSvc.lastSearchQuery).To(Equal("晴天"))
+		Expect(mockSvc.lastSearchForce).To(BeTrue())
+
+		// Single trailing '!' with local hit does NOT force (Yeah! song protection).
+		w = doSongReq("/song?title=Yeah!")
+		Expect(w.Code).To(Equal(http.StatusOK))
+		Expect(mockSvc.searchCalled).To(BeTrue())
+		Expect(mockSvc.lastSearchForce).To(BeFalse())
+
+		// Virtual-only library_id=2 forces virtual search even for plain keyword.
+		w = doSongReq("/song?title=%E6%99%B4%E5%A4%A9&library_id=2")
+		Expect(w.Code).To(Equal(http.StatusOK))
+		Expect(mockSvc.searchCalled).To(BeTrue())
+		Expect(mockSvc.lastSearchQuery).To(Equal("晴天"))
+		Expect(mockSvc.lastSearchForce).To(BeTrue())
+
+		// Regular-only library_id=1 never triggers virtual search.
+		w = doSongReq("/song?title=%E6%99%B4%E5%A4%A9&library_id=1")
+		Expect(w.Code).To(Equal(http.StatusOK))
+		Expect(mockSvc.searchCalled).To(BeFalse())
 	})
 })

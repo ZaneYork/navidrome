@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/deluan/rest"
@@ -16,8 +19,10 @@ import (
 
 type virtualSongRepository struct {
 	model.ResourceRepository
-	ctx     context.Context
-	virtual virtualsvc.Service
+	ctx                context.Context
+	virtual            virtualsvc.Service
+	effectiveTitle     string
+	virtualResultCount int
 }
 
 func (api *Router) addSongRoute(r chi.Router) {
@@ -49,29 +54,132 @@ func extractTitleFilter(options []rest.QueryOptions) string {
 	return ""
 }
 
-func (r *virtualSongRepository) ReadAll(options ...rest.QueryOptions) (any, error) {
-	res, err := r.ResourceRepository.ReadAll(options...)
-	if err != nil || r.virtual == nil || !r.virtual.Enabled() {
-		return res, err
+func cloneOptionsWithTitle(options []rest.QueryOptions, newTitle string) []rest.QueryOptions {
+	cloned := make([]rest.QueryOptions, len(options))
+	copy(cloned, options)
+	if len(cloned) == 0 {
+		cloned = []rest.QueryOptions{{Filters: map[string]any{"title": newTitle}}}
+		return cloned
 	}
-	query := extractTitleFilter(options)
-	if query == "" {
-		return res, nil
+	filters := make(map[string]any, len(cloned[0].Filters)+1)
+	maps.Copy(filters, cloned[0].Filters)
+	filters["title"] = newTitle
+	cloned[0].Filters = filters
+	return cloned
+}
+
+func extractLibraryIDFilter(options []rest.QueryOptions) []int {
+	if len(options) == 0 || options[0].Filters == nil {
+		return nil
+	}
+	raw, ok := options[0].Filters["library_id"]
+	if !ok || raw == nil {
+		return nil
+	}
+	var ids []int
+	parseStr := func(s string) {
+		for part := range strings.SplitSeq(s, ",") {
+			if n, err := strconv.Atoi(strings.TrimSpace(part)); err == nil && n > 0 {
+				ids = append(ids, n)
+			}
+		}
+	}
+	switch v := raw.(type) {
+	case int:
+		if v > 0 {
+			ids = append(ids, v)
+		}
+	case int64:
+		if v > 0 {
+			ids = append(ids, int(v))
+		}
+	case string:
+		parseStr(v)
+	case []string:
+		for _, item := range v {
+			parseStr(item)
+		}
+	case []int:
+		for _, item := range v {
+			if item > 0 {
+				ids = append(ids, item)
+			}
+		}
+	}
+	return ids
+}
+
+func (r *virtualSongRepository) ReadAll(options ...rest.QueryOptions) (any, error) {
+	if r.virtual == nil || !r.virtual.Enabled() {
+		return r.ResourceRepository.ReadAll(options...)
+	}
+	rawTitle := extractTitleFilter(options)
+	if rawTitle == "" {
+		return r.ResourceRepository.ReadAll(options...)
+	}
+
+	parsed := virtualsvc.ParseSearchQuery(rawTitle)
+	readOpts := options
+	if parsed.ExplicitForce && parsed.Query != "" {
+		readOpts = cloneOptionsWithTitle(options, parsed.Query)
+		r.effectiveTitle = parsed.Query
+	}
+
+	res, err := r.ResourceRepository.ReadAll(readOpts...)
+	if err != nil {
+		return res, err
 	}
 	mfs, ok := res.(model.MediaFiles)
 	if !ok {
 		return res, nil
 	}
-	var offset, limit int
-	if len(options) > 0 {
-		offset = options[0].Offset
-		limit = options[0].Max
+
+	libIDs := extractLibraryIDFilter(readOpts)
+	vlibID, hasVlib := r.virtual.VirtualLibraryID(r.ctx)
+	allowVirtual := len(libIDs) == 0 || (hasVlib && slices.Contains(libIDs, vlibID))
+	virtualOnly := hasVlib && len(libIDs) == 1 && libIDs[0] == vlibID
+	if !allowVirtual {
+		return res, nil
 	}
-	merged, activated, vErr := r.virtual.SearchIfNeeded(r.ctx, query, offset, mfs, limit)
+
+	var offset, limit int
+	if len(readOpts) > 0 {
+		offset = readOpts[0].Offset
+		limit = readOpts[0].Max
+	}
+
+	force := parsed.ExplicitForce || virtualOnly
+	vQuery := parsed.Query
+	if !force && parsed.SoftTrailingBang && len(mfs) == 0 && offset == 0 && parsed.Query != "" {
+		force = true
+		vQuery = parsed.Query
+		r.effectiveTitle = parsed.Query
+		strippedOpts := cloneOptionsWithTitle(options, parsed.Query)
+		if localRes, lErr := r.ResourceRepository.ReadAll(strippedOpts...); lErr == nil {
+			if localMFs, ok := localRes.(model.MediaFiles); ok {
+				mfs = localMFs
+			}
+		}
+	}
+
+	merged, activated, vErr := r.virtual.SearchIfNeeded(r.ctx, vQuery, offset, mfs, limit, force)
 	if vErr == nil && activated {
+		r.virtualResultCount = len(merged)
 		return merged, nil
 	}
-	return res, nil
+	return mfs, nil
+}
+
+func (r *virtualSongRepository) Count(options ...rest.QueryOptions) (int64, error) {
+	countOpts := options
+	if r.effectiveTitle != "" {
+		countOpts = cloneOptionsWithTitle(options, r.effectiveTitle)
+	}
+	cnt, err := r.ResourceRepository.Count(countOpts...)
+	if err == nil && int64(r.virtualResultCount) > cnt {
+		return int64(r.virtualResultCount), nil
+	}
+	return cnt, err
 }
 
 func (api *Router) addVirtualRoute(r chi.Router) {
