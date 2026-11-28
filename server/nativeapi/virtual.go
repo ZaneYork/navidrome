@@ -313,12 +313,14 @@ func cleanUnusedVirtualTracks(svc virtualsvc.Service) http.HandlerFunc {
 			http.Error(w, "virtual service unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		scope := req.Params(r).StringOr("scope", "unused")
+		p := req.Params(r)
+		scope := p.StringOr("scope", "unused")
 		if scope != "unused" {
 			http.Error(w, "invalid scope: expected 'unused'", http.StatusBadRequest)
 			return
 		}
-		res, err := svc.CleanUnusedTracks(r.Context())
+		olderThanDays := p.IntOr("olderThanDays", 0)
+		res, err := svc.CleanUnusedTracks(r.Context(), olderThanDays)
 		if err != nil {
 			writeVirtualError(w, err)
 			return

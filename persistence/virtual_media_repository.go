@@ -173,11 +173,14 @@ func (r *virtualMediaRepository) ListUnreferenced(olderThan *time.Time) (model.V
 	return res, err
 }
 
-func (r *virtualMediaRepository) ListUnusedTracks() (model.VirtualMedias, error) {
+func (r *virtualMediaRepository) ListUnusedTracks(olderThan *time.Time) (model.VirtualMedias, error) {
 	sel := r.newSelect().Columns("*").
 		Where(NotEq{"promotion_status": model.PromotionStatusPromoted}).
 		Where(unreferencedClause).
 		Where("coalesce((select sum(a.play_count) from annotation a where a.item_type = 'media_file' and a.item_id = virtual_media.media_file_id), 0) = 0")
+	if olderThan != nil {
+		sel = sel.Where("(coalesce(last_played_at, cached_at, updated_at) <= ?)", *olderThan)
+	}
 	var res model.VirtualMedias
 	err := r.queryAll(sel, &res)
 	return res, err

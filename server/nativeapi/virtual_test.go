@@ -64,7 +64,7 @@ func (m *mockVirtualService) CleanCache(_ context.Context, scope string, _ int) 
 	m.lastClean = scope
 	return m.cleanRes, nil
 }
-func (m *mockVirtualService) CleanUnusedTracks(context.Context) (*virtualsvc.CleanResult, error) {
+func (m *mockVirtualService) CleanUnusedTracks(context.Context, int) (*virtualsvc.CleanResult, error) {
 	m.lastClean = "unused"
 	return m.cleanRes, nil
 }

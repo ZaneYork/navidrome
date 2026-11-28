@@ -38,7 +38,7 @@ type Service interface {
 	// M4 Maintenance & Promotion
 	Stats(ctx context.Context) (*model.VirtualStats, error)
 	CleanCache(ctx context.Context, scope string, olderThanDays int) (*CleanResult, error)
-	CleanUnusedTracks(ctx context.Context) (*CleanResult, error)
+	CleanUnusedTracks(ctx context.Context, olderThanDays int) (*CleanResult, error)
 	ListPromotionCandidates(ctx context.Context, minPlays int, limit int) (model.VirtualMediaCandidates, error)
 	DismissPromotion(ctx context.Context, mediaFileID string) error
 	ApprovePromotions(ctx context.Context, req PromoteRequest) ([]PromoteResult, error)
@@ -178,12 +178,9 @@ func (s *service) SearchIfNeeded(ctx context.Context, query string, offset int, 
 		return localSongs, false, nil
 	}
 
-	maxResults := cmp.Or(conf.Server.Virtual.SearchResultLimit, 20)
-	if limit > 0 && limit < maxResults {
-		maxResults = limit
-	}
+	fetchSize := cmp.Or(conf.Server.Virtual.SearchResultLimit, 20)
 
-	tracks, err := s.client.Search(ctx, cleanQuery, conf.Server.Virtual.Platform, 1, maxResults)
+	tracks, err := s.client.Search(ctx, cleanQuery, conf.Server.Virtual.Platform, 1, fetchSize)
 	if err != nil {
 		log.Warn(ctx, "Virtual provider search failed, falling back to local results", "query", cleanQuery, err)
 		return localSongs, false, nil
@@ -191,6 +188,9 @@ func (s *service) SearchIfNeeded(ctx context.Context, query string, offset int, 
 	if len(tracks) == 0 {
 		s.trigger.RecordEmptyResult(userID, cleanQuery)
 		return localSongs, false, nil
+	}
+	if limit > 0 && len(tracks) > limit {
+		tracks = tracks[:limit]
 	}
 
 	lib, err := s.EnsureLibrary(ctx)

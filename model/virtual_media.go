@@ -73,6 +73,6 @@ type VirtualMediaRepository interface {
 	GetAll() (VirtualMedias, error)
 	ListPromotionCandidates(minPlays int, limit int) (VirtualMediaCandidates, error)
 	ListUnreferenced(olderThan *time.Time) (VirtualMedias, error)
-	ListUnusedTracks() (VirtualMedias, error)
+	ListUnusedTracks(olderThan *time.Time) (VirtualMedias, error)
 	Stats() (*VirtualStats, error)
 }

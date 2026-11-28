@@ -101,6 +101,7 @@ func runNavidrome(ctx context.Context) {
 	artworkWorker := CreateArtworkWorker()
 	g.Go(startArtworkWorker(ctx, artworkWorker))
 	g.Go(scheduleArtworkHousekeeping(ctx, artworkWorker))
+	g.Go(scheduleVirtualCleanup(ctx))
 	g.Go(runInitialScan(ctx))
 	if conf.Server.Scanner.Enabled {
 		g.Go(startScanWatcher(ctx))
@@ -427,6 +428,48 @@ func scheduleArtworkHousekeeping(ctx context.Context, worker *artwork.Worker) fu
 		if err := worker.ReconcileConfig(ctx); err != nil {
 			log.Error(ctx, "Error checking the artwork config fingerprint", err)
 		}
+		return nil
+	}
+}
+
+func scheduleVirtualCleanup(ctx context.Context) func() error {
+	return func() error {
+		if !conf.Server.Virtual.Enabled || strings.TrimSpace(conf.Server.Virtual.ProviderURL) == "" {
+			return nil
+		}
+		retentionDays := conf.Server.Virtual.UnusedRetentionDays
+		schedule := strings.TrimSpace(conf.Server.Virtual.CleanupSchedule)
+		if retentionDays <= 0 || schedule == "" {
+			log.Info(ctx, "Periodic virtual unused tracks cleanup is DISABLED")
+			return nil
+		}
+
+		svc := virtual.New(CreateDataStore(), nil, nil)
+		runCleanup := func(ctx context.Context) error {
+			res, err := svc.CleanUnusedTracks(ctx, retentionDays)
+			if err != nil {
+				return err
+			}
+			if res.RemovedRows > 0 || res.RemovedFiles > 0 {
+				log.Info(ctx, "Cleaned expired unused virtual tracks",
+					"retentionDays", retentionDays,
+					"removedRows", res.RemovedRows,
+					"removedFiles", res.RemovedFiles,
+					"freedBytes", res.FreedBytes,
+				)
+			}
+			return nil
+		}
+
+		schedulerInstance := scheduler.GetInstance()
+		log.Info(ctx, "Scheduling periodic virtual unused tracks cleanup", "schedule", schedule, "retentionDays", retentionDays)
+		if _, err := schedulerInstance.Add(schedule, func() {
+			outsideScan(ctx, "virtual unused tracks cleanup", runCleanup)
+		}); err != nil {
+			log.Error(ctx, "Error scheduling virtual unused tracks cleanup", err)
+		}
+
+		outsideScan(ctx, "virtual unused tracks cleanup", runCleanup)
 		return nil
 	}
 }

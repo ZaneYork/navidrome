@@ -133,8 +133,13 @@ func (s *service) CleanCache(ctx context.Context, scope string, olderThanDays in
 	return res, nil
 }
 
-func (s *service) CleanUnusedTracks(ctx context.Context) (*CleanResult, error) {
-	targets, err := s.ds.VirtualMedia(ctx).ListUnusedTracks()
+func (s *service) CleanUnusedTracks(ctx context.Context, olderThanDays int) (*CleanResult, error) {
+	var olderThan *time.Time
+	if olderThanDays > 0 {
+		t := time.Now().AddDate(0, 0, -olderThanDays)
+		olderThan = &t
+	}
+	targets, err := s.ds.VirtualMedia(ctx).ListUnusedTracks(olderThan)
 	if err != nil {
 		return nil, err
 	}
@@ -166,6 +171,9 @@ func (s *service) CleanUnusedTracks(ctx context.Context) (*CleanResult, error) {
 		res.RemovedRows++
 	}
 
+	if res.RemovedRows > 0 && libErr == nil && lib != nil {
+		_ = s.ds.GC(ctx, lib.ID)
+	}
 	if libErr == nil && lib != nil {
 		_ = s.ds.Library(ctx).RefreshStats(lib.ID)
 	}

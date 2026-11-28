@@ -22,18 +22,20 @@ import (
 )
 
 type fakeProviderClient struct {
-	tracks       []ProviderTrack
-	searchCalls  atomic.Int32
-	streamCalls  atomic.Int32
-	streamFormat atomic.Value
-	streamBytes  []byte
-	coverBytes   []byte
-	searchErr    error
-	streamErr    error
+	tracks         []ProviderTrack
+	searchCalls    atomic.Int32
+	lastSearchSize atomic.Int32
+	streamCalls    atomic.Int32
+	streamFormat   atomic.Value
+	streamBytes    []byte
+	coverBytes     []byte
+	searchErr      error
+	streamErr      error
 }
 
-func (f *fakeProviderClient) Search(_ context.Context, _ string, _ string, _, _ int) ([]ProviderTrack, error) {
+func (f *fakeProviderClient) Search(_ context.Context, _ string, _ string, _, size int) ([]ProviderTrack, error) {
 	f.searchCalls.Add(1)
+	f.lastSearchSize.Store(int32(size))
 	if f.searchErr != nil {
 		return nil, f.searchErr
 	}
@@ -201,5 +203,31 @@ var _ = Describe("Service", func() {
 
 		Expect(svc.EnsureCached(ctx, &vmTrack)).To(Succeed())
 		Expect(fake.streamCalls.Load()).To(Equal(int32(1)))
+	})
+
+	It("requests SearchResultLimit from provider regardless of caller limit and slices returned tracks", func() {
+		ctx, ds, _ := setupVirtualTestEnv()
+		DeferCleanup(configtest.SetupConfig())
+		conf.Server.Virtual.SearchResultLimit = 20
+
+		tracks := make([]ProviderTrack, 0, 20)
+		for i := 1; i <= 20; i++ {
+			tracks = append(tracks, ProviderTrack{
+				Provider:   "kuwo",
+				ExternalID: string(rune('a' + i - 1)),
+				Title:      "Track",
+				Artist:     "Artist",
+				Album:      "Album",
+				Format:     "mp3",
+			})
+		}
+		fake := &fakeProviderClient{tracks: tracks}
+		svc := NewWithClient(ds, tests.NewMockScanner(), nil, fake).(*service)
+
+		res, activated, err := svc.SearchIfNeeded(ctx, "test", 0, nil, 15, false)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(activated).To(BeTrue())
+		Expect(fake.lastSearchSize.Load()).To(Equal(int32(20)))
+		Expect(res).To(HaveLen(15))
 	})
 })

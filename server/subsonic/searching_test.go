@@ -389,7 +389,7 @@ func (s *stubSubsonicVirtualService) Stats(context.Context) (*model.VirtualStats
 func (s *stubSubsonicVirtualService) CleanCache(context.Context, string, int) (*virtualsvc.CleanResult, error) {
 	return &virtualsvc.CleanResult{}, nil
 }
-func (s *stubSubsonicVirtualService) CleanUnusedTracks(context.Context) (*virtualsvc.CleanResult, error) {
+func (s *stubSubsonicVirtualService) CleanUnusedTracks(context.Context, int) (*virtualsvc.CleanResult, error) {
 	return &virtualsvc.CleanResult{}, nil
 }
 func (s *stubSubsonicVirtualService) ListPromotionCandidates(context.Context, int, int) (model.VirtualMediaCandidates, error) {

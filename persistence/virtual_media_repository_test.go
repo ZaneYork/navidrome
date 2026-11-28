@@ -7,6 +7,7 @@ import (
 	"github.com/navidrome/navidrome/log"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/model/request"
+	"github.com/pocketbase/dbx"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -97,7 +98,7 @@ var _ = Describe("VirtualMediaRepository", func() {
 		Expect(unrefIDs).To(ContainElement("vm-mf-2"))
 		Expect(unrefIDs).ToNot(ContainElement("vm-mf-1"))
 
-		unused, err := repo.ListUnusedTracks()
+		unused, err := repo.ListUnusedTracks(nil)
 		Expect(err).ToNot(HaveOccurred())
 		var unusedIDs []string
 		for _, item := range unused {
@@ -105,6 +106,22 @@ var _ = Describe("VirtualMediaRepository", func() {
 		}
 		Expect(unusedIDs).To(ContainElement("vm-mf-2"))
 		Expect(unusedIDs).ToNot(ContainElement("vm-mf-1"))
+
+		// When olderThan is specified, only tracks whose effective timestamp <= cutoff are returned.
+		futureCutoff := now.Add(time.Hour)
+		unusedBeforeFuture, err := repo.ListUnusedTracks(&futureCutoff)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(unusedBeforeFuture).To(ContainElement(HaveField("MediaFileID", "vm-mf-2")))
+
+		oldTime := now.Add(-10 * 24 * time.Hour)
+		_, err = GetDBXBuilder().NewQuery("UPDATE virtual_media SET cached_at = {:ts}, updated_at = {:ts} WHERE media_file_id = {:id}").
+			Bind(dbx.Params{"ts": oldTime, "id": "vm-mf-2"}).Execute()
+		Expect(err).ToNot(HaveOccurred())
+		cutoff7d := now.Add(-7 * 24 * time.Hour)
+		expiredUnused, err := repo.ListUnusedTracks(&cutoff7d)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(expiredUnused).To(ContainElement(HaveField("MediaFileID", "vm-mf-2")))
+		Expect(expiredUnused).ToNot(ContainElement(HaveField("MediaFileID", "vm-mf-1")))
 
 		candidates, err := repo.ListPromotionCandidates(1, 10)
 		Expect(err).ToNot(HaveOccurred())

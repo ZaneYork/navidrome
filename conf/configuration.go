@@ -323,6 +323,8 @@ type virtualOptions struct {
 	RepeatSearchMinGap    time.Duration
 	RepeatSearchMaxWindow time.Duration
 	SearchResultLimit     int
+	UnusedRetentionDays   int
+	CleanupSchedule       string
 }
 
 // logFatal prints a fatal error message to stderr and exits.
@@ -1040,6 +1042,8 @@ func setViperDefaults() {
 	viper.SetDefault("virtual.repeatsearchmingap", 1500*time.Millisecond)
 	viper.SetDefault("virtual.repeatsearchmaxwindow", 30*time.Second)
 	viper.SetDefault("virtual.searchresultlimit", 20)
+	viper.SetDefault("virtual.unusedretentiondays", 7)
+	viper.SetDefault("virtual.cleanupschedule", "@daily")
 	viper.SetDefault("recentlyaddedbymodtime", false)
 	viper.SetDefault("prefersorttags", false)
 	viper.SetDefault("enablenaturalsorting", false)

@@ -9,6 +9,7 @@ import (
 	_ "github.com/navidrome/navidrome/adapters/gotaglib"
 	"github.com/navidrome/navidrome/conf/configtest"
 	_ "github.com/navidrome/navidrome/core/storage/local"
+	"github.com/navidrome/navidrome/db"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/tests"
 	. "github.com/onsi/ginkgo/v2"
@@ -107,13 +108,64 @@ var _ = Describe("Maintenance and Promotion", func() {
 		Expect(songs[1].AbsolutePath()).ToNot(BeAnExistingFile())
 
 		// Clean unused tracks -> songs[1] DB row removed; songs[0] stays.
-		unusedRes, err := svc.CleanUnusedTracks(ctx)
+		unusedRes, err := svc.CleanUnusedTracks(ctx, 0)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(unusedRes.RemovedRows).To(Equal(1))
 		_, err = ds.MediaFile(ctx).Get(songs[0].ID)
 		Expect(err).ToNot(HaveOccurred())
 		_, err = ds.MediaFile(ctx).Get(songs[1].ID)
 		Expect(err).To(Equal(model.ErrNotFound))
+	})
+
+	It("cleans only unplayed unreferenced virtual tracks older than retention days and prunes empty albums", func() {
+		ctx, ds, _ := setupVirtualTestEnv()
+		DeferCleanup(configtest.SetupConfig())
+
+		fake := &fakeProviderClient{
+			tracks: []ProviderTrack{
+				{Provider: "kuwo", ExternalID: "10", Title: "OldUnused", Artist: "ArtistOld", Album: "AlbumOld", Format: "mp3"},
+				{Provider: "kuwo", ExternalID: "11", Title: "RecentUnused", Artist: "ArtistRecent", Album: "AlbumRecent", Format: "mp3"},
+				{Provider: "kuwo", ExternalID: "12", Title: "OldStarred", Artist: "ArtistStar", Album: "AlbumStar", Format: "mp3"},
+				{Provider: "kuwo", ExternalID: "13", Title: "OldPlayed", Artist: "ArtistPlay", Album: "AlbumPlay", Format: "mp3"},
+				{Provider: "kuwo", ExternalID: "14", Title: "OldPlaylist", Artist: "ArtistPl", Album: "AlbumPl", Format: "mp3"},
+			},
+		}
+		svc := NewWithClient(ds, tests.NewMockScanner(), nil, fake).(*service)
+
+		songs, _, err := svc.SearchIfNeeded(ctx, "retention", 0, nil, 20, false)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(songs).To(HaveLen(5))
+
+		// Star songs[2], mark play_count on songs[3], add songs[4] to playlist.
+		Expect(ds.MediaFile(ctx).SetStar(true, songs[2].ID)).To(Succeed())
+		Expect(ds.MediaFile(ctx).IncPlayCount(songs[3].ID, time.Now().Add(-8*24*time.Hour))).To(Succeed())
+		pl := &model.Playlist{Name: "Retention Playlist", OwnerID: "admin-1"}
+		pl.AddMediaFilesByID([]string{songs[4].ID})
+		Expect(ds.Playlist(ctx).Put(pl)).To(Succeed())
+
+		oldTime := time.Now().Add(-8 * 24 * time.Hour)
+		recentTime := time.Now().Add(-3 * 24 * time.Hour)
+		for _, id := range []string{songs[0].ID, songs[2].ID, songs[3].ID, songs[4].ID} {
+			_, err = db.Db().Exec("UPDATE virtual_media SET updated_at = ? WHERE media_file_id = ?", oldTime, id)
+			Expect(err).ToNot(HaveOccurred())
+		}
+		_, err = db.Db().Exec("UPDATE virtual_media SET updated_at = ? WHERE media_file_id = ?", recentTime, songs[1].ID)
+		Expect(err).ToNot(HaveOccurred())
+
+		res, err := svc.CleanUnusedTracks(ctx, 7)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(res.RemovedRows).To(Equal(1))
+
+		// Old unused deleted + its empty album purged; others preserved.
+		_, err = ds.MediaFile(ctx).Get(songs[0].ID)
+		Expect(err).To(Equal(model.ErrNotFound))
+		_, err = ds.Album(ctx).Get(songs[0].AlbumID)
+		Expect(err).To(Equal(model.ErrNotFound))
+
+		for _, kept := range songs[1:] {
+			_, err = ds.MediaFile(ctx).Get(kept.ID)
+			Expect(err).ToNot(HaveOccurred())
+		}
 	})
 
 	It("promotes hot virtual track into target library, migrates playlists & play counts, and deletes old virtual cache", func() {
