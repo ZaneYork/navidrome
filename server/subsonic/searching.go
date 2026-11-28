@@ -11,6 +11,7 @@ import (
 
 	. "github.com/Masterminds/squirrel"
 	"github.com/deluan/sanitize"
+	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/core/publicurl"
 	virtualsvc "github.com/navidrome/navidrome/core/virtual"
 	"github.com/navidrome/navidrome/log"
@@ -67,11 +68,12 @@ func callSearch[T any](ctx context.Context, s searchFunc[T], q string, options m
 func (api *Router) searchAll(ctx context.Context, sp *searchParams, musicFolderIds []int) (mediaFiles model.MediaFiles, albums model.Albums, artists model.Artists) {
 	start := time.Now()
 	virtualEnabled := api.virtual != nil && api.virtual.Enabled()
+	hantEnabled := conf.Server.Search.HantWithHans
 	localQueryRaw := strings.TrimSuffix(sp.query, "*")
 	var parsed virtualsvc.ParsedSearchQuery
-	if virtualEnabled {
+	if virtualEnabled || hantEnabled {
 		parsed = virtualsvc.ParseSearchQuery(sp.query)
-		if parsed.ExplicitForce && parsed.Query != "" {
+		if virtualEnabled && parsed.ExplicitForce && parsed.Query != "" {
 			localQueryRaw = parsed.Query
 		}
 	}
@@ -116,10 +118,22 @@ func (api *Router) searchAll(ctx context.Context, sp *searchParams, musicFolderI
 					mediaFiles = localMatches
 				}
 			}
-			if merged, _, vErr := api.virtual.SearchIfNeeded(ctx, vQuery, sp.songOffset, mediaFiles, sp.songCount, force); vErr == nil {
-				mediaFiles = merged
+			merged, activated, vErr := api.virtual.SearchIfNeeded(ctx, vQuery, sp.songOffset, mediaFiles, sp.songCount, force)
+			vlibID, _ = api.virtual.VirtualLibraryID(ctx)
+			if vErr == nil && activated {
+				mediaFiles = virtualsvc.AdaptForClientFilter(merged, parsed, vlibID, true, hantEnabled)
+			} else if parsed.ExplicitForce || hantEnabled {
+				mediaFiles = virtualsvc.AdaptForClientFilter(mediaFiles, parsed, vlibID, false, hantEnabled)
 			}
+		} else if parsed.ExplicitForce || hantEnabled {
+			mediaFiles = virtualsvc.AdaptForClientFilter(mediaFiles, parsed, vlibID, false, hantEnabled)
 		}
+	} else if hantEnabled {
+		mediaFiles = virtualsvc.AdaptForClientFilter(mediaFiles, parsed, 0, false, true)
+	}
+	if hantEnabled {
+		albums = virtualsvc.AdaptAlbumsForClientFilter(albums, sp.query, true)
+		artists = virtualsvc.AdaptArtistsForClientFilter(artists, sp.query, true)
 	}
 	return mediaFiles, albums, artists
 }

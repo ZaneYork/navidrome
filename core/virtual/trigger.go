@@ -4,6 +4,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
+
+	"github.com/navidrome/navidrome/model"
 )
 
 type triggerKey struct {
@@ -128,22 +131,23 @@ type ParsedSearchQuery struct {
 	Raw              string
 	Query            string
 	ExplicitForce    bool
+	TrailingSpace    bool
 	SoftTrailingBang bool
 }
 
 // ParseSearchQuery parses explicit trigger tokens from a raw search query:
-//   - Prefix '@' / '＠', suffix '！', or suffix '!!' => ExplicitForce = true
+//   - Prefix '@' / '＠', suffix '！', suffix '!!', or trailing whitespace => ExplicitForce = true
 //   - Single trailing ASCII '!' => SoftTrailingBang = true (forces only if Raw has 0 local hits)
 func ParseSearchQuery(raw string) ParsedSearchQuery {
-	s := strings.TrimSpace(raw)
+	rawNoStar := strings.TrimSuffix(raw, "*")
+	s := strings.TrimSpace(rawNoStar)
 	if s == "" || s == `""` {
 		return ParsedSearchQuery{}
 	}
-	s = strings.TrimSpace(strings.TrimSuffix(s, "*"))
-	if s == "" || s == `""` {
-		return ParsedSearchQuery{}
-	}
-	rawBase := s
+	rawBase := strings.TrimLeft(rawNoStar, " \t\u3000")
+	hasTrailingSpace := strings.HasSuffix(rawNoStar, " ") ||
+		strings.HasSuffix(rawNoStar, "\t") ||
+		strings.HasSuffix(rawNoStar, "\u3000")
 
 	explicit := false
 	for {
@@ -179,6 +183,15 @@ checkedPrefix:
 		}
 	}
 
+	if hasTrailingSpace {
+		return ParsedSearchQuery{
+			Raw:           rawBase,
+			Query:         s,
+			ExplicitForce: true,
+			TrailingSpace: true,
+		}
+	}
+
 	if strings.HasSuffix(s, "!") {
 		cleaned := strings.TrimSpace(strings.TrimSuffix(s, "!"))
 		if cleaned == "" {
@@ -193,8 +206,129 @@ checkedPrefix:
 
 	return ParsedSearchQuery{
 		Raw:   rawBase,
-		Query: rawBase,
+		Query: s,
 	}
+}
+
+func spliceTrailingWhitespace(title, keyword, wsSuffix string) (string, bool) {
+	if keyword == "" || wsSuffix == "" {
+		return title, false
+	}
+	idx := strings.Index(title, keyword)
+	if idx < 0 {
+		lowerTitle := strings.ToLower(title)
+		lowerKw := strings.ToLower(keyword)
+		if len(lowerTitle) == len(title) && len(lowerKw) == len(keyword) {
+			if cand := strings.Index(lowerTitle, lowerKw); cand >= 0 &&
+				utf8.ValidString(title[:cand]) &&
+				utf8.ValidString(title[cand:cand+len(keyword)]) {
+				idx = cand
+			}
+		}
+	}
+	if idx < 0 {
+		return title, false
+	}
+	end := idx + len(keyword)
+	return title[:end] + wsSuffix + title[end:], true
+}
+
+// AdaptForClientFilter returns a shallow-copied slice whose displayed titles ensure clients that
+// re-filter search results locally (e.g. Musiver) keep explicit-trigger, virtual, and HantWithHans matches.
+func AdaptForClientFilter(tracks model.MediaFiles, parsed ParsedSearchQuery, virtualLibID int, activated bool, hantWithHans bool) model.MediaFiles {
+	if len(tracks) == 0 || parsed.Raw == "" || (!activated && !parsed.ExplicitForce && !hantWithHans) {
+		return tracks
+	}
+	out := make(model.MediaFiles, len(tracks))
+	copy(out, tracks)
+
+	target := parsed.Raw
+	lowerTarget := strings.ToLower(target)
+	wsSuffix := parsed.Raw[len(strings.TrimRight(parsed.Raw, " \t\u3000")):]
+
+	for i := range out {
+		isVirtual := virtualLibID > 0 && out[i].LibraryID == virtualLibID
+		var matched bool
+		if parsed.ExplicitForce || parsed.SoftTrailingBang {
+			matched = strings.Contains(strings.ToLower(out[i].Title), lowerTarget)
+		} else {
+			matched = strings.Contains(strings.ToLower(out[i].Title), lowerTarget) ||
+				strings.Contains(strings.ToLower(out[i].Artist), lowerTarget) ||
+				strings.Contains(strings.ToLower(out[i].Album), lowerTarget) ||
+				strings.Contains(strings.ToLower(out[i].AlbumArtist), lowerTarget)
+		}
+		if matched {
+			continue
+		}
+
+		switch {
+		case parsed.TrailingSpace:
+			if spliced, ok := spliceTrailingWhitespace(out[i].Title, parsed.Query, wsSuffix); ok &&
+				strings.Contains(strings.ToLower(spliced), lowerTarget) {
+				out[i].Title = spliced
+			} else if isVirtual {
+				out[i].Title += " [在线 " + target + "]"
+			} else {
+				out[i].Title += " [" + target + "]"
+			}
+		case parsed.ExplicitForce || parsed.SoftTrailingBang:
+			if isVirtual {
+				out[i].Title += " [在线·" + target + "]"
+			} else {
+				out[i].Title += " [" + target + "]"
+			}
+		default:
+			if activated && isVirtual {
+				out[i].Title += " [在线·" + target + "]"
+			} else if hantWithHans {
+				out[i].Title += " [" + target + "]"
+			}
+		}
+	}
+	return out
+}
+
+// AdaptAlbumsForClientFilter ensures cross-script (HantWithHans) album matches survive client-side filtering.
+func AdaptAlbumsForClientFilter(albums model.Albums, rawQuery string, hantWithHans bool) model.Albums {
+	if !hantWithHans || len(albums) == 0 {
+		return albums
+	}
+	target := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rawQuery), "*"))
+	if target == "" || target == `""` {
+		return albums
+	}
+	lowerTarget := strings.ToLower(target)
+	out := make(model.Albums, len(albums))
+	copy(out, albums)
+	for i := range out {
+		if strings.Contains(strings.ToLower(out[i].Name), lowerTarget) ||
+			strings.Contains(strings.ToLower(out[i].AlbumArtist), lowerTarget) {
+			continue
+		}
+		out[i].Name += " [" + target + "]"
+	}
+	return out
+}
+
+// AdaptArtistsForClientFilter ensures cross-script (HantWithHans) artist matches survive client-side filtering.
+func AdaptArtistsForClientFilter(artists model.Artists, rawQuery string, hantWithHans bool) model.Artists {
+	if !hantWithHans || len(artists) == 0 {
+		return artists
+	}
+	target := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rawQuery), "*"))
+	if target == "" || target == `""` {
+		return artists
+	}
+	lowerTarget := strings.ToLower(target)
+	out := make(model.Artists, len(artists))
+	copy(out, artists)
+	for i := range out {
+		if strings.Contains(strings.ToLower(out[i].Name), lowerTarget) {
+			continue
+		}
+		out[i].Name += " [" + target + "]"
+	}
+	return out
 }
 
 func (t *SearchTrigger) pruneLocked(now time.Time, maxWindow time.Duration) {

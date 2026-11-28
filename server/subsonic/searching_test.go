@@ -6,6 +6,8 @@ import (
 	"net/http"
 
 	"github.com/Masterminds/squirrel"
+	"github.com/navidrome/navidrome/conf"
+	"github.com/navidrome/navidrome/conf/configtest"
 	"github.com/navidrome/navidrome/core/auth"
 	virtualsvc "github.com/navidrome/navidrome/core/virtual"
 	"github.com/navidrome/navidrome/model"
@@ -291,6 +293,35 @@ var _ = Describe("Search", func() {
 			// Regular-only musicFolderId=1 never invokes virtual service
 			runSearch3("query=晴天！", "musicFolderId=1")
 			Expect(stub.called).To(BeFalse())
+
+			// Trailing space ("晴天 ") forces virtual search and adapts returned titles
+			stub.called = false
+			rSpace := newGetRequest("query=晴天%20")
+			ctxSpace := request.WithUser(rSpace.Context(), model.User{ID: "u1", Libraries: libs})
+			respSpace, err := router.Search3(rSpace.WithContext(ctxSpace))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(stub.called).To(BeTrue())
+			Expect(stub.lastQuery).To(Equal("晴天"))
+			Expect(stub.lastForce).To(BeTrue())
+			Expect(respSpace.SearchResult3.Song).To(HaveLen(2))
+			for _, song := range respSpace.SearchResult3.Song {
+				Expect(song.Title).To(ContainSubstring("晴天 "))
+			}
+
+			// HantWithHans cross-script adaptation on Search3 songs, albums, and artists
+			DeferCleanup(configtest.SetupConfig())
+			conf.Server.Search.HantWithHans = true
+			mockMediaFileRepo.SetData(model.MediaFiles{{ID: "h-1", Title: "愛情轉移", Artist: "陳奕迅", Album: "認了吧", LibraryID: 1}})
+			mockAlbumRepo.SetData(model.Albums{{ID: "al-1", Name: "認了吧", AlbumArtist: "陳奕迅"}})
+			mockArtistRepo.SetData(model.Artists{{ID: "ar-1", Name: "陳奕迅"}})
+			stub.enabled = false
+			rHant := newGetRequest("query=爱情转移")
+			ctxHant := request.WithUser(rHant.Context(), model.User{ID: "u1", Libraries: libs})
+			respHant, err := router.Search3(rHant.WithContext(ctxHant))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(respHant.SearchResult3.Song[0].Title).To(Equal("愛情轉移 [爱情转移]"))
+			Expect(respHant.SearchResult3.Album[0].Name).To(Equal("認了吧 [爱情转移]"))
+			Expect(respHant.SearchResult3.Artist[0].Name).To(Equal("陳奕迅 [爱情转移]"))
 		})
 	})
 })

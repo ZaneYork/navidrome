@@ -16,7 +16,9 @@ import (
 
 func (api *Router) addArtistRoute(r chi.Router) {
 	constructor := func(ctx context.Context) rest.Repository {
-		return api.ds.Resource(ctx, model.Artist{})
+		return &hantArtistRepository{
+			ResourceRepository: api.ds.Resource(ctx, model.Artist{}),
+		}
 	}
 	r.Route("/artist", func(r chi.Router) {
 		r.Get("/", rest.GetAll(constructor))

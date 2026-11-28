@@ -12,6 +12,7 @@ import (
 
 	"github.com/deluan/rest"
 	"github.com/go-chi/chi/v5"
+	"github.com/navidrome/navidrome/conf"
 	virtualsvc "github.com/navidrome/navidrome/core/virtual"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/utils/req"
@@ -35,20 +36,31 @@ func (api *Router) addSongRoute(r chi.Router) {
 	}, false)
 }
 
-func extractTitleFilter(options []rest.QueryOptions) string {
+func (api *Router) addAlbumRoute(r chi.Router) {
+	api.RX(r, "/album", func(ctx context.Context) rest.Repository {
+		return &hantAlbumRepository{
+			ResourceRepository: api.ds.Resource(ctx, model.Album{}),
+		}
+	}, false)
+}
+
+func extractFilterValue(options []rest.QueryOptions, key string) string {
 	if len(options) == 0 || options[0].Filters == nil {
 		return ""
 	}
-	raw, ok := options[0].Filters["title"]
+	raw, ok := options[0].Filters[key]
 	if !ok || raw == nil {
 		return ""
 	}
 	switch v := raw.(type) {
 	case string:
-		return strings.TrimSpace(v)
+		if strings.TrimSpace(v) == "" {
+			return ""
+		}
+		return v
 	case []string:
-		if len(v) > 0 {
-			return strings.TrimSpace(v[0])
+		if len(v) > 0 && strings.TrimSpace(v[0]) != "" {
+			return v[0]
 		}
 	}
 	return ""
@@ -110,17 +122,19 @@ func extractLibraryIDFilter(options []rest.QueryOptions) []int {
 }
 
 func (r *virtualSongRepository) ReadAll(options ...rest.QueryOptions) (any, error) {
-	if r.virtual == nil || !r.virtual.Enabled() {
+	virtualEnabled := r.virtual != nil && r.virtual.Enabled()
+	hantEnabled := conf.Server.Search.HantWithHans
+	if !virtualEnabled && !hantEnabled {
 		return r.ResourceRepository.ReadAll(options...)
 	}
-	rawTitle := extractTitleFilter(options)
+	rawTitle := extractFilterValue(options, "title")
 	if rawTitle == "" {
 		return r.ResourceRepository.ReadAll(options...)
 	}
 
 	parsed := virtualsvc.ParseSearchQuery(rawTitle)
 	readOpts := options
-	if parsed.ExplicitForce && parsed.Query != "" {
+	if virtualEnabled && parsed.ExplicitForce && parsed.Query != "" {
 		readOpts = cloneOptionsWithTitle(options, parsed.Query)
 		r.effectiveTitle = parsed.Query
 	}
@@ -133,12 +147,18 @@ func (r *virtualSongRepository) ReadAll(options ...rest.QueryOptions) (any, erro
 	if !ok {
 		return res, nil
 	}
+	if !virtualEnabled {
+		return virtualsvc.AdaptForClientFilter(mfs, parsed, 0, false, hantEnabled), nil
+	}
 
 	libIDs := extractLibraryIDFilter(readOpts)
 	vlibID, hasVlib := r.virtual.VirtualLibraryID(r.ctx)
 	allowVirtual := len(libIDs) == 0 || (hasVlib && slices.Contains(libIDs, vlibID))
 	virtualOnly := hasVlib && len(libIDs) == 1 && libIDs[0] == vlibID
 	if !allowVirtual {
+		if parsed.ExplicitForce || hantEnabled {
+			return virtualsvc.AdaptForClientFilter(mfs, parsed, vlibID, false, hantEnabled), nil
+		}
 		return res, nil
 	}
 
@@ -163,11 +183,56 @@ func (r *virtualSongRepository) ReadAll(options ...rest.QueryOptions) (any, erro
 	}
 
 	merged, activated, vErr := r.virtual.SearchIfNeeded(r.ctx, vQuery, offset, mfs, limit, force)
+	vlibID, _ = r.virtual.VirtualLibraryID(r.ctx)
 	if vErr == nil && activated {
-		r.virtualResultCount = len(merged)
-		return merged, nil
+		adapted := virtualsvc.AdaptForClientFilter(merged, parsed, vlibID, true, hantEnabled)
+		r.virtualResultCount = len(adapted)
+		return adapted, nil
+	}
+	if parsed.ExplicitForce || hantEnabled {
+		return virtualsvc.AdaptForClientFilter(mfs, parsed, vlibID, false, hantEnabled), nil
 	}
 	return mfs, nil
+}
+
+type hantAlbumRepository struct {
+	model.ResourceRepository
+}
+
+func (r *hantAlbumRepository) ReadAll(options ...rest.QueryOptions) (any, error) {
+	res, err := r.ResourceRepository.ReadAll(options...)
+	if err != nil || !conf.Server.Search.HantWithHans {
+		return res, err
+	}
+	name := extractFilterValue(options, "name")
+	if name == "" {
+		return res, nil
+	}
+	albums, ok := res.(model.Albums)
+	if !ok {
+		return res, nil
+	}
+	return virtualsvc.AdaptAlbumsForClientFilter(albums, name, true), nil
+}
+
+type hantArtistRepository struct {
+	model.ResourceRepository
+}
+
+func (r *hantArtistRepository) ReadAll(options ...rest.QueryOptions) (any, error) {
+	res, err := r.ResourceRepository.ReadAll(options...)
+	if err != nil || !conf.Server.Search.HantWithHans {
+		return res, err
+	}
+	name := extractFilterValue(options, "name")
+	if name == "" {
+		return res, nil
+	}
+	artists, ok := res.(model.Artists)
+	if !ok {
+		return res, nil
+	}
+	return virtualsvc.AdaptArtistsForClientFilter(artists, name, true), nil
 }
 
 func (r *virtualSongRepository) Count(options ...rest.QueryOptions) (int64, error) {

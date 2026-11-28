@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 
+	"github.com/deluan/rest"
 	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/conf/configtest"
 	"github.com/navidrome/navidrome/consts"
@@ -191,13 +192,22 @@ var _ = Describe("Virtual Endpoints", func() {
 		Expect(w.Code).To(Equal(http.StatusForbidden))
 	})
 
-	It("handles explicit triggers, soft trailing bang, and library filters on /song search", func() {
+	It("handles explicit triggers, trailing space, soft trailing bang, HantWithHans adaptation, and library filters on /song, /album, /artist", func() {
+		conf.Server.Search.HantWithHans = true
 		mockSvc.searchRes = model.MediaFiles{{ID: "vm-99", Title: "晴天 (Online)", LibraryID: 2}}
 		mfRepo.SetData(model.MediaFiles{
 			{ID: "local-1", Title: "晴天", LibraryID: 1},
 			{ID: "yeah-1", Title: "Yeah!", LibraryID: 1},
+			{ID: "hant-1", Title: "愛情轉移", Artist: "陳奕迅", Album: "認了吧", LibraryID: 1},
 		})
-		doSongReq := func(target string) *httptest.ResponseRecorder {
+		albumRepo := &stubAlbumResourceRepo{MockAlbumRepo: tests.CreateMockAlbumRepo()}
+		albumRepo.SetData(model.Albums{{ID: "al-1", Name: "認了吧", AlbumArtist: "陳奕迅"}})
+		ds.MockedAlbum = albumRepo
+		artistRepo := &stubArtistResourceRepo{MockArtistRepo: tests.CreateMockArtistRepo()}
+		artistRepo.SetData(model.Artists{{ID: "ar-1", Name: "陳奕迅"}})
+		ds.MockedArtist = artistRepo
+
+		doReq := func(target string) *httptest.ResponseRecorder {
 			mockSvc.searchCalled = false
 			mockSvc.lastSearchQuery = ""
 			mockSvc.lastSearchForce = false
@@ -209,37 +219,102 @@ var _ = Describe("Virtual Endpoints", func() {
 			return w
 		}
 
-		// Explicit suffix '！' strips trigger and forces virtual search + updates X-Total-Count.
-		w := doSongReq("/song?title=%E6%99%B4%E5%A4%A9%EF%BC%81")
+		// Trailing space ("晴天 ") preserves trailing whitespace, strips to "晴天", forces virtual search,
+		// and adapts response JSON titles so every returned item contains "晴天 ".
+		w := doReq("/song?title=%E6%99%B4%E5%A4%A9+")
 		Expect(w.Code).To(Equal(http.StatusOK))
 		Expect(mockSvc.searchCalled).To(BeTrue())
 		Expect(mockSvc.lastSearchQuery).To(Equal("晴天"))
 		Expect(mockSvc.lastSearchForce).To(BeTrue())
-		Expect(w.Header().Get("X-Total-Count")).To(Equal("3"))
+		var spaceSongs []model.MediaFile
+		Expect(json.Unmarshal(w.Body.Bytes(), &spaceSongs)).To(Succeed())
+		Expect(spaceSongs).ToNot(BeEmpty())
+		for _, s := range spaceSongs {
+			Expect(s.Title).To(ContainSubstring("晴天 "))
+		}
 
-		// Explicit prefix '@' strips trigger and forces virtual search.
-		w = doSongReq("/song?title=%40%E6%99%B4%E5%A4%A9")
+		// Explicit suffix '！' strips trigger, forces virtual search, updates X-Total-Count, and adapts titles.
+		w = doReq("/song?title=%E6%99%B4%E5%A4%A9%EF%BC%81")
 		Expect(w.Code).To(Equal(http.StatusOK))
 		Expect(mockSvc.searchCalled).To(BeTrue())
 		Expect(mockSvc.lastSearchQuery).To(Equal("晴天"))
 		Expect(mockSvc.lastSearchForce).To(BeTrue())
+		Expect(w.Header().Get("X-Total-Count")).To(Equal("4"))
+		var bangSongs []model.MediaFile
+		Expect(json.Unmarshal(w.Body.Bytes(), &bangSongs)).To(Succeed())
+		for _, s := range bangSongs {
+			Expect(s.Title).To(ContainSubstring("晴天！"))
+		}
+
+		// Explicit prefix '@' when virtual returns 0 results still adapts local tracks so client keeps them.
+		savedRes := mockSvc.searchRes
+		mockSvc.searchRes = nil
+		w = doReq("/song?title=%40%E5%91%A8%E6%9D%B0%E4%BC%A6")
+		Expect(w.Code).To(Equal(http.StatusOK))
+		Expect(mockSvc.searchCalled).To(BeTrue())
+		Expect(mockSvc.lastSearchQuery).To(Equal("周杰伦"))
+		Expect(mockSvc.lastSearchForce).To(BeTrue())
+		var zeroVirtSongs []model.MediaFile
+		Expect(json.Unmarshal(w.Body.Bytes(), &zeroVirtSongs)).To(Succeed())
+		Expect(zeroVirtSongs).ToNot(BeEmpty())
+		Expect(zeroVirtSongs[0].Title).To(ContainSubstring("@周杰伦"))
+		mockSvc.searchRes = savedRes
 
 		// Single trailing '!' with local hit does NOT force (Yeah! song protection).
-		w = doSongReq("/song?title=Yeah!")
+		w = doReq("/song?title=Yeah!")
 		Expect(w.Code).To(Equal(http.StatusOK))
 		Expect(mockSvc.searchCalled).To(BeTrue())
 		Expect(mockSvc.lastSearchForce).To(BeFalse())
 
+		// HantWithHans cross-script search on /song, /album, /artist appends typed query transiently.
+		w = doReq("/song?title=%E7%88%B1%E6%83%85%E8%BD%AC%E7%A7%BB") // 爱情转移
+		Expect(w.Code).To(Equal(http.StatusOK))
+		var hantSongs []model.MediaFile
+		Expect(json.Unmarshal(w.Body.Bytes(), &hantSongs)).To(Succeed())
+		Expect(hantSongs).To(ContainElement(HaveField("Title", "愛情轉移 [爱情转移]")))
+
+		w = doReq("/album?name=%E9%99%88%E5%A5%95%E8%BF%85") // 陈奕迅
+		Expect(w.Code).To(Equal(http.StatusOK))
+		var hantAlbums []model.Album
+		Expect(json.Unmarshal(w.Body.Bytes(), &hantAlbums)).To(Succeed())
+		Expect(hantAlbums[0].Name).To(Equal("認了吧 [陈奕迅]"))
+
+		w = doReq("/artist?name=%E9%99%88%E5%A5%95%E8%BF%85") // 陈奕迅
+		Expect(w.Code).To(Equal(http.StatusOK))
+		var hantArtists []model.Artist
+		Expect(json.Unmarshal(w.Body.Bytes(), &hantArtists)).To(Succeed())
+		Expect(hantArtists[0].Name).To(Equal("陳奕迅 [陈奕迅]"))
+
 		// Virtual-only library_id=2 forces virtual search even for plain keyword.
-		w = doSongReq("/song?title=%E6%99%B4%E5%A4%A9&library_id=2")
+		w = doReq("/song?title=%E6%99%B4%E5%A4%A9&library_id=2")
 		Expect(w.Code).To(Equal(http.StatusOK))
 		Expect(mockSvc.searchCalled).To(BeTrue())
 		Expect(mockSvc.lastSearchQuery).To(Equal("晴天"))
 		Expect(mockSvc.lastSearchForce).To(BeTrue())
 
 		// Regular-only library_id=1 never triggers virtual search.
-		w = doSongReq("/song?title=%E6%99%B4%E5%A4%A9&library_id=1")
+		w = doReq("/song?title=%E6%99%B4%E5%A4%A9&library_id=1")
 		Expect(w.Code).To(Equal(http.StatusOK))
 		Expect(mockSvc.searchCalled).To(BeFalse())
 	})
 })
+
+type stubAlbumResourceRepo struct {
+	*tests.MockAlbumRepo
+}
+
+func (s *stubAlbumResourceRepo) Count(...rest.QueryOptions) (int64, error) { return s.CountAll() }
+func (s *stubAlbumResourceRepo) Read(id string) (any, error)               { return s.Get(id) }
+func (s *stubAlbumResourceRepo) ReadAll(...rest.QueryOptions) (any, error) { return s.GetAll() }
+func (s *stubAlbumResourceRepo) EntityName() string                        { return "album" }
+func (s *stubAlbumResourceRepo) NewInstance() any                          { return &model.Album{} }
+
+type stubArtistResourceRepo struct {
+	*tests.MockArtistRepo
+}
+
+func (s *stubArtistResourceRepo) Count(...rest.QueryOptions) (int64, error) { return s.CountAll() }
+func (s *stubArtistResourceRepo) Read(id string) (any, error)               { return s.Get(id) }
+func (s *stubArtistResourceRepo) ReadAll(...rest.QueryOptions) (any, error) { return s.GetAll() }
+func (s *stubArtistResourceRepo) EntityName() string                        { return "artist" }
+func (s *stubArtistResourceRepo) NewInstance() any                          { return &model.Artist{} }
