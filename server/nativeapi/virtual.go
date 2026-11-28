@@ -123,8 +123,9 @@ func extractLibraryIDFilter(options []rest.QueryOptions) []int {
 
 func (r *virtualSongRepository) ReadAll(options ...rest.QueryOptions) (any, error) {
 	virtualEnabled := r.virtual != nil && r.virtual.Enabled()
-	hantEnabled := conf.Server.Search.HantWithHans
-	if !virtualEnabled && !hantEnabled {
+	adaptEnabled := conf.Server.Search.AdaptClientFilter
+	hantAdapt := adaptEnabled && conf.Server.Search.HantWithHans
+	if !virtualEnabled && !hantAdapt {
 		return r.ResourceRepository.ReadAll(options...)
 	}
 	rawTitle := extractFilterValue(options, "title")
@@ -148,7 +149,7 @@ func (r *virtualSongRepository) ReadAll(options ...rest.QueryOptions) (any, erro
 		return res, nil
 	}
 	if !virtualEnabled {
-		return virtualsvc.AdaptForClientFilter(mfs, parsed, 0, false, hantEnabled), nil
+		return virtualsvc.AdaptForClientFilter(mfs, parsed, 0, false, true), nil
 	}
 
 	libIDs := extractLibraryIDFilter(readOpts)
@@ -156,8 +157,8 @@ func (r *virtualSongRepository) ReadAll(options ...rest.QueryOptions) (any, erro
 	allowVirtual := len(libIDs) == 0 || (hasVlib && slices.Contains(libIDs, vlibID))
 	virtualOnly := hasVlib && len(libIDs) == 1 && libIDs[0] == vlibID
 	if !allowVirtual {
-		if parsed.ExplicitForce || hantEnabled {
-			return virtualsvc.AdaptForClientFilter(mfs, parsed, vlibID, false, hantEnabled), nil
+		if adaptEnabled && (parsed.ExplicitForce || hantAdapt) {
+			return virtualsvc.AdaptForClientFilter(mfs, parsed, vlibID, false, hantAdapt), nil
 		}
 		return res, nil
 	}
@@ -185,12 +186,14 @@ func (r *virtualSongRepository) ReadAll(options ...rest.QueryOptions) (any, erro
 	merged, activated, vErr := r.virtual.SearchIfNeeded(r.ctx, vQuery, offset, mfs, limit, force)
 	vlibID, _ = r.virtual.VirtualLibraryID(r.ctx)
 	if vErr == nil && activated {
-		adapted := virtualsvc.AdaptForClientFilter(merged, parsed, vlibID, true, hantEnabled)
-		r.virtualResultCount = len(adapted)
-		return adapted, nil
+		if adaptEnabled {
+			merged = virtualsvc.AdaptForClientFilter(merged, parsed, vlibID, true, hantAdapt)
+		}
+		r.virtualResultCount = len(merged)
+		return merged, nil
 	}
-	if parsed.ExplicitForce || hantEnabled {
-		return virtualsvc.AdaptForClientFilter(mfs, parsed, vlibID, false, hantEnabled), nil
+	if adaptEnabled && (parsed.ExplicitForce || hantAdapt) {
+		return virtualsvc.AdaptForClientFilter(mfs, parsed, vlibID, false, hantAdapt), nil
 	}
 	return mfs, nil
 }
@@ -201,7 +204,7 @@ type hantAlbumRepository struct {
 
 func (r *hantAlbumRepository) ReadAll(options ...rest.QueryOptions) (any, error) {
 	res, err := r.ResourceRepository.ReadAll(options...)
-	if err != nil || !conf.Server.Search.HantWithHans {
+	if err != nil || !conf.Server.Search.AdaptClientFilter || !conf.Server.Search.HantWithHans {
 		return res, err
 	}
 	name := extractFilterValue(options, "name")
@@ -221,7 +224,7 @@ type hantArtistRepository struct {
 
 func (r *hantArtistRepository) ReadAll(options ...rest.QueryOptions) (any, error) {
 	res, err := r.ResourceRepository.ReadAll(options...)
-	if err != nil || !conf.Server.Search.HantWithHans {
+	if err != nil || !conf.Server.Search.AdaptClientFilter || !conf.Server.Search.HantWithHans {
 		return res, err
 	}
 	name := extractFilterValue(options, "name")

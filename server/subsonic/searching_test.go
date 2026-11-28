@@ -294,7 +294,22 @@ var _ = Describe("Search", func() {
 			runSearch3("query=晴天！", "musicFolderId=1")
 			Expect(stub.called).To(BeFalse())
 
-			// Trailing space ("晴天 ") forces virtual search and adapts returned titles
+			// Trailing space ("晴天 ") forces virtual search; with default AdaptClientFilter=false titles stay unmodified
+			DeferCleanup(configtest.SetupConfig())
+			Expect(conf.Server.Search.AdaptClientFilter).To(BeFalse())
+			stub.called = false
+			rSpaceRaw := newGetRequest("query=晴天%20")
+			ctxSpaceRaw := request.WithUser(rSpaceRaw.Context(), model.User{ID: "u1", Libraries: libs})
+			respSpaceRaw, err := router.Search3(rSpaceRaw.WithContext(ctxSpaceRaw))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(stub.called).To(BeTrue())
+			Expect(stub.lastQuery).To(Equal("晴天"))
+			Expect(stub.lastForce).To(BeTrue())
+			Expect(respSpaceRaw.SearchResult3.Song).To(ContainElement(HaveField("Title", "晴天 (Online)")))
+			Expect(respSpaceRaw.SearchResult3.Song).To(ContainElement(HaveField("Title", "晴天")))
+
+			// With AdaptClientFilter=true, trailing space adapts returned titles to contain "晴天 "
+			conf.Server.Search.AdaptClientFilter = true
 			stub.called = false
 			rSpace := newGetRequest("query=晴天%20")
 			ctxSpace := request.WithUser(rSpace.Context(), model.User{ID: "u1", Libraries: libs})
@@ -308,8 +323,7 @@ var _ = Describe("Search", func() {
 				Expect(song.Title).To(ContainSubstring("晴天 "))
 			}
 
-			// HantWithHans cross-script adaptation on Search3 songs, albums, and artists
-			DeferCleanup(configtest.SetupConfig())
+			// HantWithHans cross-script adaptation on Search3 songs, albums, and artists (when AdaptClientFilter=true)
 			conf.Server.Search.HantWithHans = true
 			mockMediaFileRepo.SetData(model.MediaFiles{{ID: "h-1", Title: "愛情轉移", Artist: "陳奕迅", Album: "認了吧", LibraryID: 1}})
 			mockAlbumRepo.SetData(model.Albums{{ID: "al-1", Name: "認了吧", AlbumArtist: "陳奕迅"}})
@@ -322,6 +336,14 @@ var _ = Describe("Search", func() {
 			Expect(respHant.SearchResult3.Song[0].Title).To(Equal("愛情轉移 [爱情转移]"))
 			Expect(respHant.SearchResult3.Album[0].Name).To(Equal("認了吧 [爱情转移]"))
 			Expect(respHant.SearchResult3.Artist[0].Name).To(Equal("陳奕迅 [爱情转移]"))
+
+			// Disabling AdaptClientFilter leaves Search3 HantWithHans metadata unmodified
+			conf.Server.Search.AdaptClientFilter = false
+			respHantRaw, err := router.Search3(rHant.WithContext(ctxHant))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(respHantRaw.SearchResult3.Song[0].Title).To(Equal("愛情轉移"))
+			Expect(respHantRaw.SearchResult3.Album[0].Name).To(Equal("認了吧"))
+			Expect(respHantRaw.SearchResult3.Artist[0].Name).To(Equal("陳奕迅"))
 		})
 	})
 })

@@ -283,6 +283,19 @@ var _ = Describe("Configuration", func() {
 			Expect(conf.UnknownConfigKeys()).To(BeEmpty())
 		})
 
+		It("defaults Search.AdaptClientFilter to false and loads ND_SEARCH_ADAPTCLIENTFILTER", func() {
+			conf.InitConfig("", true)
+			conf.Load(true)
+			Expect(conf.Server.Search.AdaptClientFilter).To(BeFalse())
+
+			GinkgoT().Setenv("ND_SEARCH_ADAPTCLIENTFILTER", "true")
+			conf.InitConfig("", true)
+			conf.Load(true)
+
+			Expect(conf.Server.Search.AdaptClientFilter).To(BeTrue())
+			Expect(conf.UnknownConfigKeys()).To(BeEmpty())
+		})
+
 		It("warns about each unrecognized option at startup", func() {
 			var logBuf bytes.Buffer
 			log.SetOutput(&logBuf)

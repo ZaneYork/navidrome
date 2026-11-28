@@ -296,9 +296,10 @@ type extAuthOptions struct {
 }
 
 type searchOptions struct {
-	Backend      string
-	FullString   bool
-	HantWithHans bool
+	Backend           string
+	FullString        bool
+	HantWithHans      bool
+	AdaptClientFilter bool
 }
 
 type matcherOptions struct {
@@ -1021,6 +1022,7 @@ func setViperDefaults() {
 	viper.SetDefault("search.fullstring", false)
 	viper.SetDefault("search.backend", "fts")
 	viper.SetDefault("search.hantwithhans", false)
+	viper.SetDefault("search.adaptclientfilter", false)
 	viper.SetDefault("matcher.preferstarred", true)
 	viper.SetDefault("matcher.fuzzythreshold", 85)
 	viper.SetDefault("virtual.enabled", false)

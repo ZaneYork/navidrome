@@ -219,9 +219,36 @@ var _ = Describe("Virtual Endpoints", func() {
 			return w
 		}
 
+		// With default Search.AdaptClientFilter == false, triggers still fire while titles remain unmodified.
+		Expect(conf.Server.Search.AdaptClientFilter).To(BeFalse())
+		w := doReq("/song?title=%E6%99%B4%E5%A4%A9+")
+		Expect(w.Code).To(Equal(http.StatusOK))
+		Expect(mockSvc.searchCalled).To(BeTrue())
+		Expect(mockSvc.lastSearchQuery).To(Equal("晴天"))
+		Expect(mockSvc.lastSearchForce).To(BeTrue())
+		var unmodifiedSongs []model.MediaFile
+		Expect(json.Unmarshal(w.Body.Bytes(), &unmodifiedSongs)).To(Succeed())
+		Expect(unmodifiedSongs).To(ContainElement(HaveField("Title", "晴天 (Online)")))
+		Expect(unmodifiedSongs).To(ContainElement(HaveField("Title", "晴天")))
+
+		w = doReq("/album?name=%E9%99%88%E5%A5%95%E8%BF%85")
+		Expect(w.Code).To(Equal(http.StatusOK))
+		var unmodifiedAlbums []model.Album
+		Expect(json.Unmarshal(w.Body.Bytes(), &unmodifiedAlbums)).To(Succeed())
+		Expect(unmodifiedAlbums[0].Name).To(Equal("認了吧"))
+
+		w = doReq("/artist?name=%E9%99%88%E5%A5%95%E8%BF%85")
+		Expect(w.Code).To(Equal(http.StatusOK))
+		var unmodifiedArtists []model.Artist
+		Expect(json.Unmarshal(w.Body.Bytes(), &unmodifiedArtists)).To(Succeed())
+		Expect(unmodifiedArtists[0].Name).To(Equal("陳奕迅"))
+
+		// Enable Search.AdaptClientFilter and verify client-filter adaptation across /song, /album, /artist.
+		conf.Server.Search.AdaptClientFilter = true
+
 		// Trailing space ("晴天 ") preserves trailing whitespace, strips to "晴天", forces virtual search,
 		// and adapts response JSON titles so every returned item contains "晴天 ".
-		w := doReq("/song?title=%E6%99%B4%E5%A4%A9+")
+		w = doReq("/song?title=%E6%99%B4%E5%A4%A9+")
 		Expect(w.Code).To(Equal(http.StatusOK))
 		Expect(mockSvc.searchCalled).To(BeTrue())
 		Expect(mockSvc.lastSearchQuery).To(Equal("晴天"))
