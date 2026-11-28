@@ -361,10 +361,12 @@ func (s *stubSubsonicVirtualService) Enabled() bool { return s.enabled }
 func (s *stubSubsonicVirtualService) EnsureLibrary(context.Context) (*model.Library, error) {
 	return &model.Library{ID: s.vlibID, Name: "Online Virtual"}, nil
 }
-func (s *stubSubsonicVirtualService) VirtualLibraryID(context.Context) (int, bool) {
+func (s *stubSubsonicVirtualService) VirtualLibraryID(ctx context.Context) (int, bool) {
+	Expect(ctx.Err()).ToNot(HaveOccurred())
 	return s.vlibID, s.vlibID > 0
 }
-func (s *stubSubsonicVirtualService) SearchIfNeeded(_ context.Context, query string, _ int, local model.MediaFiles, _ int, force bool) (model.MediaFiles, bool, error) {
+func (s *stubSubsonicVirtualService) SearchIfNeeded(ctx context.Context, query string, _ int, local model.MediaFiles, _ int, force bool) (model.MediaFiles, bool, error) {
+	Expect(ctx.Err()).ToNot(HaveOccurred())
 	s.called = true
 	s.lastQuery = query
 	s.lastForce = force
