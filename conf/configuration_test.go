@@ -265,6 +265,24 @@ var _ = Describe("Configuration", func() {
 			Expect(conf.UnknownConfigKeys()).To(BeEmpty())
 		})
 
+		It("maps deprecated SearchHantWithHans env var to Search.HantWithHans", func() {
+			GinkgoT().Setenv("ND_SEARCHHANTWITHHANS", "true")
+			conf.InitConfig("", true)
+			conf.Load(true)
+
+			Expect(conf.Server.Search.HantWithHans).To(BeTrue())
+			Expect(conf.UnknownConfigKeys()).To(BeEmpty())
+		})
+
+		It("loads Search.HantWithHans from ND_SEARCH_HANTWITHHANS", func() {
+			GinkgoT().Setenv("ND_SEARCH_HANTWITHHANS", "true")
+			conf.InitConfig("", true)
+			conf.Load(true)
+
+			Expect(conf.Server.Search.HantWithHans).To(BeTrue())
+			Expect(conf.UnknownConfigKeys()).To(BeEmpty())
+		})
+
 		It("warns about each unrecognized option at startup", func() {
 			var logBuf bytes.Buffer
 			log.SetOutput(&logBuf)

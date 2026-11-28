@@ -295,8 +295,9 @@ type extAuthOptions struct {
 }
 
 type searchOptions struct {
-	Backend    string
-	FullString bool
+	Backend      string
+	FullString   bool
+	HantWithHans bool
 }
 
 type matcherOptions struct {
@@ -535,6 +536,7 @@ var deprecatedOptions = []struct{ name, replacement string }{
 	{"Scanner.GroupAlbumReleases", ""},
 	{"DevEnableBufferedScrobble", ""},
 	{"SearchFullString", "Search.FullString"},
+	{"SearchHantWithHans", "Search.HantWithHans"},
 	{"ReverseProxyWhitelist", "ExtAuth.TrustedSources"},
 	{"ReverseProxyUserHeader", "ExtAuth.UserHeader"},
 	{"HTTPSecurityHeaders.CustomFrameOptionsValue", "HTTPHeaders.FrameOptions"},
@@ -999,6 +1001,7 @@ func setViperDefaults() {
 	viper.SetDefault("defaultdownsamplingformat", consts.DefaultDownsamplingFormat)
 	viper.SetDefault("search.fullstring", false)
 	viper.SetDefault("search.backend", "fts")
+	viper.SetDefault("search.hantwithhans", false)
 	viper.SetDefault("matcher.preferstarred", true)
 	viper.SetDefault("matcher.fuzzythreshold", 85)
 	viper.SetDefault("recentlyaddedbymodtime", false)

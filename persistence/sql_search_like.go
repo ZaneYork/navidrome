@@ -62,7 +62,16 @@ func legacySearchExpr(tableName string, s string) Sqlizer {
 	parts := strings.Split(q, " ")
 	filters := And{}
 	for _, part := range parts {
-		filters = append(filters, Like{tableName + ".full_text": "%" + sep + part + "%"})
+		variants := expandHanVariants(part)
+		if len(variants) == 1 {
+			filters = append(filters, Like{tableName + ".full_text": "%" + sep + variants[0] + "%"})
+			continue
+		}
+		varFilters := Or{}
+		for _, v := range variants {
+			varFilters = append(varFilters, Like{tableName + ".full_text": "%" + sep + v + "%"})
+		}
+		filters = append(filters, varFilters)
 	}
 	log.Trace("Search using legacy backend", "query", filters, "table", tableName)
 	return filters
@@ -96,8 +105,10 @@ func likeSearchExpr(tableName string, s string) Sqlizer {
 	wordFilters := And{}
 	for _, word := range words {
 		colFilters := Or{}
-		for _, col := range columns {
-			colFilters = append(colFilters, Like{tableName + "." + col: "%" + word + "%"})
+		for _, variant := range expandHanVariants(word) {
+			for _, col := range columns {
+				colFilters = append(colFilters, Like{tableName + "." + col: "%" + variant + "%"})
+			}
 		}
 		wordFilters = append(wordFilters, colFilters)
 	}
